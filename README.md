@@ -30,7 +30,7 @@ npm run tauri build
 
 En Windows el instalador queda en `src-tauri/target/release/bundle/nsis/`; en macOS, el `.dmg` queda en `src-tauri/target/release/bundle/dmg/`.
 
-Sin una Mac, el `.dmg` se genera con GitHub Actions: pestaña **Actions → Build → Run workflow**, y al terminar se descarga desde los *artifacts* de la corrida (también arma el instalador de Windows). Si se sube un tag `v*` (por ejemplo `v0.1.0`), los instaladores se publican además en un Release.
+Sin una Mac, el `.dmg` se genera con GitHub Actions: cada push a `main` lo compila (también se puede lanzar a mano desde **Actions → Build → Run workflow**), y al terminar se descarga desde los *artifacts* de la corrida (también arma el instalador de Windows). Si se sube un tag `v*` (por ejemplo `v0.1.0`), los instaladores se publican además en un Release.
 
 ### Abrir la app en macOS
 

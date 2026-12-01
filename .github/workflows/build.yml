@@ -1,12 +1,19 @@
 name: Build
 
 # Genera los instaladores de macOS (.dmg universal: Intel + Apple Silicon) y Windows (.exe).
-# - A mano: pestaña Actions → Build → Run workflow. Los instaladores quedan como artifacts.
+# - En cada push a main, o a mano (pestaña Actions → Build → Run workflow): los
+#   instaladores quedan como artifacts de la corrida.
 # - Con un tag `v*` (p. ej. v0.1.0): además se publican en un Release de GitHub.
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*"]
+
+# Un push nuevo cancela el build anterior de la misma rama.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
