@@ -193,7 +193,7 @@ document.body.append(dropLine, dropBox);
 let suppressClick = false;
 
 /**
- * Arrastre vertical con el puntero. `locate(ev)` devuelve dónde caería el elemento
+ * Arrastre con el puntero. `locate(ev)` devuelve dónde caería el elemento
  * ({ target, line } para una línea de inserción, o { target, box, label } para un
  * recuadro) o null si no hay destino válido;
  * `commit(target)` aplica el movimiento al soltar.
@@ -201,13 +201,14 @@ let suppressClick = false;
 function enableDrag(handle, item, kind, locate, commit) {
   handle.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || e.target.closest("button, input")) return;
+    const startX = e.clientX;
     const startY = e.clientY;
     let dragging = false;
     let hit = null;
 
     const move = (ev) => {
       if (!dragging) {
-        if (Math.abs(ev.clientY - startY) < 6) return;
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
         dragging = true;
         item.classList.add("dragging");
         document.body.classList.add("drag-active", `drag-${kind}`);
@@ -715,6 +716,7 @@ function focusSession(id) {
   updateEmpty();
   s.tabEl.scrollIntoView({ block: "nearest" });
   requestAnimationFrame(() => s.term.focus());
+  syncFiles();
 }
 
 /**
@@ -775,6 +777,7 @@ function removeFromView(id) {
   for (const other of sessions.values()) renderTab(other);
   updateEmpty();
   sessions.get(activeId)?.term?.focus();
+  syncFiles();
 }
 
 /**
@@ -841,25 +844,36 @@ function sessionAt(x, y) {
 /** Rutas con espacios u otros caracteres especiales van entre comillas. */
 const quotePath = (p) => (/^[\w.:\\/~-]+$/.test(p) ? p : `"${p}"`);
 
+/** Pega rutas en el prompt de una sesión, como si se hubieran soltado en su terminal. */
+function pastePaths(s, paths) {
+  if (!s?.term || !isRunning(s) || !paths.length) return;
+  if (activeId !== s.id) select(s.id);
+  // `paste` respeta el modo de pegado del CLI (bracketed paste).
+  s.term.paste(paths.map(quotePath).join(" ") + " ");
+  s.term.focus();
+}
+
 getCurrentWebview().onDragDropEvent(({ payload }) => {
   if (payload.type === "leave" || dialog.open) {
     dropBox.hidden = true;
+    markFilesDrop(null);
     return;
   }
   // La posición llega en píxeles físicos.
   const x = payload.position.x / devicePixelRatio;
   const y = payload.position.y / devicePixelRatio;
-  const s = sessionAt(x, y);
+  // Sobre el panel de archivos se copia a esa carpeta; sobre una terminal se pega la ruta.
+  const folder = filesDropTarget(x, y);
+  const s = folder ? null : sessionAt(x, y);
   if (payload.type === "drop") {
     dropBox.hidden = true;
-    if (!s || !payload.paths.length) return;
-    if (activeId !== s.id) select(s.id);
-    // `paste` respeta el modo de pegado del CLI (bracketed paste).
-    s.term.paste(payload.paths.map(quotePath).join(" ") + " ");
-    s.term.focus();
+    markFilesDrop(null);
+    if (folder) copyIntoTree(payload.paths, folder.dir);
+    else pastePaths(s, payload.paths);
     return;
   }
   // enter / over: mostrar dónde caería.
+  markFilesDrop(folder?.el ?? null);
   dropBox.hidden = !s;
   if (s) {
     const r = s.pane.getBoundingClientRect();
@@ -867,6 +881,294 @@ getCurrentWebview().onDragDropEvent(({ payload }) => {
     dropBox.dataset.label = `Soltar en «${s.name}»`;
   }
 }).catch(() => {});
+
+// ───────────────────── Panel de archivos ─────────────────────
+// Árbol de la carpeta de la sesión enfocada, al estilo de un IDE pero sin editor:
+// los archivos se abren con el programa que el sistema tenga asociado.
+//  - Arrastrar un archivo del árbol a una terminal pega su ruta en el prompt.
+//  - Soltar archivos del explorador del sistema sobre el árbol los copia ahí.
+
+const filesEl = $("#files");
+const fileTreeEl = $("#file-tree");
+const filesTitle = $("#files-title");
+const filesError = $("#files-error");
+const filesToggle = $("#files-toggle");
+let filesOpen = store.get("files", "") === "open";
+/** Carpeta raíz que muestra el panel (la de la sesión enfocada), o null. */
+let filesRoot = null;
+/** Estado del árbol por carpeta raíz: { expanded: Set<ruta>, cache: Map<ruta, entradas | {error}>, selected }. */
+const trees = new Map();
+/** Fila de "nombre nuevo" abierta: { dir, isDir } o null. */
+let pendingNew = null;
+
+const FILE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H6v18h12V8z" /><path d="M13 3v5h5" /></svg>';
+const parentDir = (p) => p.replace(/[\\/][^\\/]+[\\/]?$/, "");
+
+function treeFor(root) {
+  if (!trees.has(root)) trees.set(root, { expanded: new Set(), cache: new Map(), selected: null });
+  return trees.get(root);
+}
+
+function setFilesOpen(open) {
+  filesOpen = open;
+  document.documentElement.classList.toggle("files-open", open);
+  filesToggle.classList.toggle("on", open);
+  filesToggle.setAttribute("aria-pressed", String(open));
+  filesToggle.title = `${open ? "Ocultar" : "Mostrar"} archivos (Ctrl+Shift+E)`;
+  store.set("files", open ? "open" : "");
+  renderFiles();
+  syncFiles();
+}
+
+async function loadDir(tree, dir) {
+  try {
+    tree.cache.set(dir, await invoke("list_dir", { path: dir }));
+  } catch (err) {
+    tree.cache.set(dir, { error: String(err) });
+  }
+}
+
+/** Apunta el panel a la carpeta de la sesión enfocada. Se llama cada vez que cambia el foco. */
+async function syncFiles() {
+  const root = filesOpen ? sessions.get(activeId)?.cwd || null : null;
+  if (root === filesRoot) return;
+  filesRoot = root;
+  pendingNew = null;
+  renderFiles();
+  if (root) await refreshFiles();
+}
+
+/** Vuelve a leer la raíz y las carpetas expandidas (el agente crea y borra archivos). */
+async function refreshFiles() {
+  // Con la fila de nombre abierta no se redibuja: se perdería lo que se está escribiendo.
+  if (!filesRoot || pendingNew) return;
+  const root = filesRoot;
+  const tree = treeFor(root);
+  await Promise.all([root, ...tree.expanded].map((dir) => loadDir(tree, dir)));
+  // Carpetas expandidas que ya no existen.
+  for (const dir of [...tree.expanded]) {
+    if (tree.cache.get(dir)?.error) {
+      tree.expanded.delete(dir);
+      tree.cache.delete(dir);
+    }
+  }
+  if (filesRoot === root && !pendingNew) renderFiles();
+}
+
+let filesErrorTimer = 0;
+function flashFilesError(message) {
+  filesError.textContent = message;
+  filesError.hidden = false;
+  clearTimeout(filesErrorTimer);
+  filesErrorTimer = setTimeout(() => { filesError.hidden = true; }, 5000);
+}
+
+function renderFiles() {
+  filesTitle.textContent = filesRoot ? basename(filesRoot) || filesRoot : "Archivos";
+  filesTitle.title = filesRoot ?? "";
+  for (const id of ["#files-new-file", "#files-new-dir", "#files-refresh"]) $(id).disabled = !filesRoot;
+  if (!filesRoot) {
+    fileTreeEl.replaceChildren(h("p", { className: "file-note", textContent: "Elegí una sesión para ver su carpeta." }));
+    return;
+  }
+  const rows = [];
+  appendDir(rows, treeFor(filesRoot), filesRoot, 0);
+  fileTreeEl.replaceChildren(...rows);
+  fileTreeEl.querySelector(".file-new input")?.focus();
+}
+
+const indent = (el, depth) => { el.style.paddingLeft = `${8 + depth * 14}px`; return el; };
+
+function appendDir(rows, tree, dir, depth) {
+  const naming = pendingNew?.dir === dir;
+  if (naming) rows.push(newEntryRow(depth));
+  const entries = tree.cache.get(dir);
+  if (!entries) {
+    rows.push(indent(h("p", { className: "file-note", textContent: "Cargando…" }), depth));
+  } else if (entries.error) {
+    rows.push(indent(h("p", { className: "file-note", textContent: entries.error }), depth));
+  } else if (!entries.length && !naming) {
+    rows.push(indent(h("p", { className: "file-note", textContent: "Carpeta vacía" }), depth));
+  } else {
+    for (const entry of entries) {
+      rows.push(fileRow(tree, entry, depth));
+      if (entry.isDir && tree.expanded.has(entry.path)) appendDir(rows, tree, entry.path, depth + 1);
+    }
+  }
+}
+
+function fileRow(tree, entry, depth) {
+  const icon = h("span", { className: "file-icon" });
+  icon.innerHTML = entry.isDir ? FOLDER_ICON : FILE_ICON;
+  const row = indent(h("div", { className: "file-row", title: entry.path },
+    h("span", { className: "file-chev", textContent: entry.isDir ? "›" : "" }),
+    icon,
+    h("span", { className: "file-name", textContent: entry.name }),
+  ), depth);
+  row.setAttribute("role", "treeitem");
+  row.dataset.path = entry.path;
+  if (entry.isDir) row.dataset.dir = "1";
+  row.classList.toggle("dir", entry.isDir);
+  row.classList.toggle("open", entry.isDir && tree.expanded.has(entry.path));
+  row.classList.toggle("ignored", entry.ignored);
+  row.classList.toggle("selected", tree.selected?.path === entry.path);
+
+  row.addEventListener("click", () => {
+    if (suppressClick) return;
+    tree.selected = { path: entry.path, isDir: entry.isDir };
+    if (entry.isDir) toggleDir(tree, entry.path);
+    else renderFiles();
+  });
+  row.addEventListener("dblclick", () => { if (!entry.isDir) openFile(entry.path); });
+  row.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    tree.selected = { path: entry.path, isDir: entry.isDir };
+    renderFiles();
+    const target = sessions.get(activeId);
+    const dir = entry.isDir ? entry.path : parentDir(entry.path);
+    showMenu(e.clientX, e.clientY, [
+      entry.isDir ? null : { label: "Abrir", action: () => openFile(entry.path) },
+      target && isRunning(target)
+        ? { label: `Pegar ruta en «${target.name}»`, action: () => pastePaths(target, [entry.path]) }
+        : null,
+      { label: "Copiar ruta", action: () => navigator.clipboard.writeText(entry.path).catch(() => {}) },
+      { separator: true },
+      { label: "Nuevo archivo…", action: () => startNewEntry(false, dir) },
+      { label: "Nueva carpeta…", action: () => startNewEntry(true, dir) },
+      { separator: true },
+      { label: "Mostrar carpeta en el explorador", action: () => invoke("open_folder", { path: dir }).catch((err) => flashFilesError(String(err))) },
+    ]);
+  });
+  // Arrastrar a una terminal: pega la ruta en su prompt.
+  enableDrag(row, row, "file", locateFileDrop, (target) => pastePaths(target.session, [entry.path]));
+  return row;
+}
+
+async function toggleDir(tree, dir) {
+  if (tree.expanded.has(dir)) {
+    tree.expanded.delete(dir);
+    renderFiles();
+    return;
+  }
+  tree.expanded.add(dir);
+  renderFiles();
+  await loadDir(tree, dir);
+  if (treeFor(filesRoot ?? "") === tree) renderFiles();
+}
+
+function openFile(path) {
+  invoke("open_path", { path }).catch((err) => flashFilesError(String(err)));
+}
+
+/** Destino al arrastrar un archivo del árbol: la terminal de una sesión en pantalla. */
+function locateFileDrop(ev) {
+  const s = sessionAt(ev.clientX, ev.clientY);
+  if (!s) return null;
+  const r = s.pane.getBoundingClientRect();
+  return {
+    target: { session: s },
+    box: { left: r.left, top: r.top, width: r.width, height: r.height },
+    label: `Pegar ruta en «${s.name}»`,
+  };
+}
+
+/**
+ * Abre la fila para nombrar un archivo o carpeta nuevos. Sin `dir`, va en la carpeta
+ * seleccionada (o en la del archivo seleccionado, o en la raíz).
+ */
+async function startNewEntry(isDir, dir) {
+  if (!filesRoot) return;
+  const tree = treeFor(filesRoot);
+  const sel = tree.selected;
+  dir ??= sel ? (sel.isDir ? sel.path : parentDir(sel.path)) : filesRoot;
+  if (dir !== filesRoot) tree.expanded.add(dir);
+  if (!tree.cache.has(dir)) await loadDir(tree, dir);
+  pendingNew = { dir, isDir };
+  renderFiles();
+}
+
+function newEntryRow(depth) {
+  const { dir, isDir } = pendingNew;
+  const icon = h("span", { className: "file-icon" });
+  icon.innerHTML = isDir ? FOLDER_ICON : FILE_ICON;
+  const input = h("input", {
+    className: "tab-rename", spellcheck: false, maxLength: 120,
+    placeholder: isDir ? "Nombre de la carpeta" : "nombre.md",
+  });
+  let done = false;
+  const finish = async (commit) => {
+    if (done) return;
+    done = true;
+    pendingNew = null;
+    const name = input.value.trim();
+    if (commit && name) {
+      try {
+        const path = await invoke("create_entry", { dir, name, isDir });
+        const tree = treeFor(filesRoot);
+        tree.selected = { path, isDir };
+        if (isDir) tree.expanded.add(path);
+        else openFile(path);
+      } catch (err) {
+        flashFilesError(String(err));
+      }
+    }
+    await refreshFiles();
+    renderFiles();
+  };
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+  });
+  input.addEventListener("blur", () => finish(true));
+  return indent(h("div", { className: "file-row file-new" }, h("span", { className: "file-chev" }), icon, input), depth);
+}
+
+/** Carpeta del árbol bajo el punto (para soltar archivos del sistema), o null fuera del panel. */
+function filesDropTarget(x, y) {
+  if (!filesOpen || !filesRoot) return null;
+  const r = filesEl.getBoundingClientRect();
+  if (x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
+  const row = document.elementFromPoint(x, y)?.closest?.(".file-row[data-path]");
+  if (!row) return { dir: filesRoot, el: filesEl };
+  if (row.dataset.dir) return { dir: row.dataset.path, el: row };
+  // Sobre un archivo: el destino es la carpeta que lo contiene.
+  const dir = parentDir(row.dataset.path);
+  const parentRow = [...fileTreeEl.querySelectorAll(".file-row.dir")].find((el) => el.dataset.path === dir);
+  return { dir, el: parentRow ?? filesEl };
+}
+
+function markFilesDrop(el) {
+  for (const old of document.querySelectorAll(".drop-target")) if (old !== el) old.classList.remove("drop-target");
+  el?.classList.add("drop-target");
+}
+
+/** Copia al árbol los archivos soltados desde el explorador del sistema. */
+async function copyIntoTree(paths, dir) {
+  const tree = treeFor(filesRoot);
+  try {
+    const created = await invoke("copy_into", { sources: paths, destDir: dir });
+    if (dir !== filesRoot) tree.expanded.add(dir);
+    if (created.length) tree.selected = { path: created[0], isDir: false };
+  } catch (err) {
+    flashFilesError(String(err));
+  }
+  await refreshFiles();
+}
+
+filesToggle.addEventListener("click", () => setFilesOpen(!filesOpen));
+$("#files-close").addEventListener("click", () => setFilesOpen(false));
+$("#files-new-file").addEventListener("click", () => startNewEntry(false));
+$("#files-new-dir").addEventListener("click", () => startNewEntry(true));
+$("#files-refresh").addEventListener("click", refreshFiles);
+// Click en el fondo del panel: quitar la selección (lo nuevo va a la raíz).
+fileTreeEl.addEventListener("click", (e) => {
+  if (e.target !== fileTreeEl || !filesRoot) return;
+  treeFor(filesRoot).selected = null;
+  renderFiles();
+});
+// Al volver a la app, el árbol puede haber cambiado por fuera.
+window.addEventListener("focus", refreshFiles);
 
 function cycle(delta) {
   const ids = flatIds();
@@ -1036,7 +1338,7 @@ function startSession(s, resume) {
     if (e.ctrlKey && key === "v") return false;
     // Atajos globales de la app.
     if (e.ctrlKey && e.key === "Tab") return false;
-    if (e.ctrlKey && e.shiftKey && (key === "t" || key === "b")) return false;
+    if (e.ctrlKey && e.shiftKey && (key === "t" || key === "b" || key === "e")) return false;
     if (e.key === "F2") return false;
     return true;
   });
@@ -1158,6 +1460,8 @@ listen("session-state", ({ payload }) => {
     s.status = "waiting";
   }
   renderTab(s);
+  // El agente se detuvo: es el momento en que más probablemente cambió la carpeta.
+  if (payload.state !== "working" && s.cwd === filesRoot) refreshFiles();
 });
 
 // Hooks de Claude Code: señal exacta de qué está pasando en la sesión.
@@ -1267,6 +1571,9 @@ document.addEventListener("keydown", (e) => {
   } else if (e.ctrlKey && e.shiftKey && key === "b") {
     e.preventDefault();
     setSidebarCollapsed(!sidebarCollapsed);
+  } else if (e.ctrlKey && e.shiftKey && key === "e") {
+    e.preventDefault();
+    setFilesOpen(!filesOpen);
   } else if (e.key === "F2" && activeId) {
     e.preventDefault();
     startRename(activeId);
@@ -1392,6 +1699,7 @@ for (const btn of document.querySelectorAll("[data-theme-opt]")) {
 }
 setThemeMode(store.get("theme", "system"));
 renderNotifyToggle();
+setFilesOpen(filesOpen);
 
 init();
 

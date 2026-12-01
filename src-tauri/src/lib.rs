@@ -1,4 +1,5 @@
 mod agents;
+mod files;
 mod hooks;
 mod notify;
 mod pty;
@@ -85,6 +86,10 @@ pub fn run() {
             launch_dir,
             notify::notify,
             shell::open_folder,
+            shell::open_path,
+            files::list_dir,
+            files::create_entry,
+            files::copy_into,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar AgentDeck");

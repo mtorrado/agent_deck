@@ -781,3 +781,86 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; }
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--urgent) 75%, transparent); }
   100% { box-shadow: 0 0 0 8px transparent; }
 }
+
+
+/* ───────── Panel de archivos ───────── */
+
+#files {
+  width: 270px;
+  flex: none;
+  display: none;
+  flex-direction: column;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+.files-open #files { display: flex; }
+#files.drop-target { box-shadow: inset 0 0 0 2px var(--accent); }
+
+.files-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 8px 8px 14px;
+}
+.files-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.files-head .head-btn:disabled { opacity: 0.35; pointer-events: none; }
+
+#file-tree {
+  flex: 1;
+  overflow: auto;
+  padding: 0 6px 10px;
+}
+#file-tree::-webkit-scrollbar { width: 8px; height: 8px; }
+#file-tree::-webkit-scrollbar-thumb { background: var(--panel-3); border-radius: 4px; }
+
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding-right: 8px;
+  border-radius: 5px;
+  white-space: nowrap;
+  cursor: default;
+}
+.file-row:hover { background: var(--panel-2); }
+.file-row.selected { background: var(--panel-3); }
+.file-row.drop-target { background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }
+.file-row.ignored .file-name, .file-row.ignored .file-icon { opacity: 0.5; }
+.file-chev {
+  flex: none;
+  width: 10px;
+  text-align: center;
+  color: var(--muted);
+  transition: transform 0.1s;
+}
+.file-row.open > .file-chev { transform: rotate(90deg); }
+.file-icon { flex: none; display: grid; place-items: center; width: 15px; height: 15px; color: var(--muted); }
+.file-row.dir .file-icon { color: var(--accent); }
+.file-icon svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.file-name { overflow: hidden; text-overflow: ellipsis; }
+.file-new .tab-rename { flex: 1; min-width: 0; margin: 0; }
+.file-note { margin: 0; padding: 4px 8px; color: var(--muted); font-size: 12px; }
+.files-error {
+  margin: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  color: var(--urgent);
+  font-size: 12px;
+}
+.files-error[hidden] { display: none; }

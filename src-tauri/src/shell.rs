@@ -110,6 +110,19 @@ pub fn open_folder(path: String) -> Result<(), String> {
     if !Path::new(&path).is_dir() {
         return Err(format!("La carpeta no existe: {path}"));
     }
+    open_with_system(&path)
+}
+
+/// Abre un archivo con el programa que el sistema tenga asociado a su tipo.
+#[tauri::command]
+pub fn open_path(path: String) -> Result<(), String> {
+    if !Path::new(&path).exists() {
+        return Err(format!("No existe: {path}"));
+    }
+    open_with_system(&path)
+}
+
+fn open_with_system(path: &str) -> Result<(), String> {
     let program = if cfg!(windows) {
         "explorer.exe"
     } else if cfg!(target_os = "macos") {
@@ -118,8 +131,8 @@ pub fn open_folder(path: String) -> Result<(), String> {
         "xdg-open"
     };
     std::process::Command::new(program)
-        .arg(&path)
+        .arg(path)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("No pude abrir la carpeta: {e}"))
+        .map_err(|e| format!("No pude abrirlo: {e}"))
 }
