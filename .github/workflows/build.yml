@@ -67,3 +67,32 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: ${{ matrix.artifact }}
+
+  # Beta: cada push a main reemplaza el pre-release "beta" con los instaladores recién
+  # compilados, así siempre hay un enlace fijo para descargar la última versión.
+  beta:
+    name: Publicar beta
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: installers
+          merge-multiple: true
+
+      - name: Reemplazar el pre-release beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l installers
+          gh release delete beta --cleanup-tag --yes || true
+          gh release create beta installers/* \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "AgentDeck beta" \
+            --notes "Última compilación de la rama main (commit ${GITHUB_SHA::7}). Se reemplaza en cada push, así que puede tener errores.
+
+          - **Windows:** AgentDeck_*_x64-setup.exe
+          - **macOS (Intel y Apple Silicon):** AgentDeck_*_universal.dmg. No está firmado: después de copiarlo a Aplicaciones, ejecutar una vez \`xattr -cr /Applications/AgentDeck.app\`."

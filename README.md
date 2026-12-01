@@ -6,10 +6,15 @@ Un panel de control para trabajar con varios agentes de código a la vez. En lug
 - **Vista en columnas:** poné varias sesiones lado a lado y repartí el espacio arrastrando.
 - **Avisos:** indicador en la pestaña, parpadeo en la barra de tareas y notificación del sistema cuando un agente termina, pide permiso o hace una pregunta. Con Claude Code usa sus hooks para saber exactamente qué pasó; con el resto, una heurística sobre la salida de la terminal.
 - **Sesiones persistentes:** al reabrir la app las pestañas siguen ahí y retoman la conversación anterior.
+- **Panel de archivos:** árbol de la carpeta de la sesión (`Ctrl+Shift+E`) para crear archivos y carpetas, abrirlos, arrastrarlos al prompt y copiar adentro lo que sueltes desde el escritorio.
 - **Arrastrar archivos:** soltá un archivo del Explorador o de Finder sobre una sesión para pegar su ruta en el prompt.
 - **Cualquier CLI:** Claude Code, Codex, Gemini, Antigravity, una terminal común o un comando propio.
 
 Hecha con Tauri 2 (Rust) y xterm.js. Funciona en Windows y macOS.
+
+## Descargar
+
+La última compilación de `main` está siempre en el [pre-release **beta**](https://github.com/mtorrado/agent_deck/releases/tag/beta): instalador `.exe` para Windows y `.dmg` universal para macOS. Se reemplaza con cada cambio, así que puede tener errores.
 
 ## Desarrollo
 
@@ -30,7 +35,7 @@ npm run tauri build
 
 En Windows el instalador queda en `src-tauri/target/release/bundle/nsis/`; en macOS, el `.dmg` queda en `src-tauri/target/release/bundle/dmg/`.
 
-Sin una Mac, el `.dmg` se genera con GitHub Actions: cada push a `main` lo compila (también se puede lanzar a mano desde **Actions → Build → Run workflow**), y al terminar se descarga desde los *artifacts* de la corrida (también arma el instalador de Windows). Si se sube un tag `v*` (por ejemplo `v0.1.0`), los instaladores se publican además en un Release.
+Sin una Mac, el `.dmg` se genera con GitHub Actions: cada push a `main` lo compila (también se puede lanzar a mano desde **Actions → Build → Run workflow**), y al terminar publica los instaladores de macOS y Windows en el pre-release beta (también quedan como *artifacts* de la corrida). Si se sube un tag `v*` (por ejemplo `v0.1.0`), los instaladores se publican además en un Release.
 
 ### Abrir la app en macOS
 
