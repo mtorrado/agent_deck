@@ -1,0 +1,1398 @@
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
+import "@xterm/xterm/css/xterm.css";
+// JetBrains Mono (licencia OFL) viaja dentro de la app: se ve igual en cualquier máquina.
+import "@fontsource/jetbrains-mono/400.css";
+import "@fontsource/jetbrains-mono/400-italic.css";
+import "@fontsource/jetbrains-mono/700.css";
+import "@fontsource/jetbrains-mono/700-italic.css";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open as pickFolder, ask } from "@tauri-apps/plugin-dialog";
+import { logoEl } from "./agents.js";
+
+const $ = (sel) => document.querySelector(sel);
+const tabsEl = $("#tabs");
+const panesEl = $("#panes");
+const emptyEl = $("#empty");
+const waitingPill = $("#waiting-pill");
+
+/**
+ * id → sesión. Una sesión "guardada" (status "saved") es una pestaña restaurada
+ * que todavía no se lanzó: no tiene terminal ni proceso hasta que se la elige.
+ * @type {Map<string, any>}
+ */
+const sessions = new Map();
+/** Grupos creados por el usuario, en orden visual: [{id, name, color, collapsed, ids, el, listEl}] */
+const groups = [];
+let activeId = null;
+let agents = []; // [{id, label, available, path}]
+let homeDir = "";
+
+const DARK_TERM = {
+  background: "#0f1115",
+  foreground: "#d7dae0",
+  cursor: "#d7dae0",
+  selectionBackground: "#3a4660",
+  black: "#1b1e25", red: "#e06c75", green: "#98c379", yellow: "#e5c07b",
+  blue: "#61afef", magenta: "#c678dd", cyan: "#56b6c2", white: "#abb2bf",
+  brightBlack: "#5c6370", brightRed: "#f0838c", brightGreen: "#a9d68b", brightYellow: "#f0d290",
+  brightBlue: "#7dc0ff", brightMagenta: "#d795ea", brightCyan: "#6fd0db", brightWhite: "#ffffff",
+};
+
+const LIGHT_TERM = {
+  background: "#ffffff",
+  foreground: "#24292f",
+  cursor: "#24292f",
+  cursorAccent: "#ffffff",
+  selectionBackground: "#b6d4fe",
+  black: "#24292f", red: "#cf222e", green: "#116329", yellow: "#9a6700",
+  blue: "#0969da", magenta: "#8250df", cyan: "#1b7c83", white: "#6e7781",
+  brightBlack: "#57606a", brightRed: "#a40e26", brightGreen: "#1a7f37", brightYellow: "#7d4e00",
+  brightBlue: "#218bff", brightMagenta: "#a475f9", brightCyan: "#3192aa", brightWhite: "#8c959f",
+};
+
+const TERM_THEMES = { dark: DARK_TERM, light: LIGHT_TERM };
+const TERM_FONT = '"JetBrains Mono", "Cascadia Mono", Consolas, "Courier New", monospace';
+
+function h(tag, props = {}, ...children) {
+  const el = Object.assign(document.createElement(tag), props);
+  el.append(...children.filter((c) => c != null));
+  return el;
+}
+
+const store = {
+  get(key, fallback = "") {
+    try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, value); } catch { /* sin persistencia */ }
+  },
+};
+
+const basename = (p) => (p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "";
+const agentLabel = (id) => agents.find((a) => a.id === id)?.label ?? "Comando";
+const isRunning = (s) => s.status === "working" || s.status === "waiting";
+
+// ───────────────────────── Tema ─────────────────────────
+
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+let themeMode = "system"; // "system" | "light" | "dark"
+let resolvedTheme = "dark";
+
+function applyTheme() {
+  resolvedTheme = themeMode === "system" ? (systemDark.matches ? "dark" : "light") : themeMode;
+  document.documentElement.dataset.theme = resolvedTheme;
+  for (const s of sessions.values()) if (s.term) s.term.options.theme = TERM_THEMES[resolvedTheme];
+  for (const btn of document.querySelectorAll("[data-theme-opt]")) {
+    const on = btn.dataset.themeOpt === themeMode;
+    btn.classList.toggle("on", on);
+    btn.setAttribute("aria-checked", String(on));
+  }
+}
+
+function setThemeMode(mode) {
+  themeMode = ["system", "light", "dark"].includes(mode) ? mode : "system";
+  store.set("theme", themeMode);
+  // Barra de título nativa: null = seguir al sistema.
+  getCurrentWindow().setTheme(themeMode === "system" ? null : themeMode).catch(() => {});
+  applyTheme();
+}
+
+systemDark.addEventListener("change", applyTheme);
+
+// ───────────────────── Notificaciones de Windows ─────────────────────
+
+const notifyBtn = $("#notify-toggle");
+let notifyOn = store.get("notify", "1") === "1";
+
+function renderNotifyToggle() {
+  notifyBtn.classList.toggle("on", notifyOn);
+  notifyBtn.setAttribute("aria-pressed", String(notifyOn));
+  notifyBtn.title = `Notificaciones de Windows: ${notifyOn ? "activadas" : "desactivadas"}`;
+}
+
+notifyBtn.addEventListener("click", () => {
+  notifyOn = !notifyOn;
+  store.set("notify", notifyOn ? "1" : "0");
+  renderNotifyToggle();
+});
+
+// ───────────────────── Barra lateral colapsable ─────────────────────
+
+const sidebarToggle = $("#sidebar-toggle");
+let sidebarCollapsed = store.get("sidebar", "") === "collapsed";
+
+/** Colapsada, la barra lateral muestra solo los íconos de cada sesión. */
+function setSidebarCollapsed(collapsed) {
+  sidebarCollapsed = collapsed;
+  document.documentElement.classList.toggle("sidebar-collapsed", collapsed);
+  sidebarToggle.title = `${collapsed ? "Expandir" : "Colapsar"} barra lateral (Ctrl+Shift+B)`;
+  sidebarToggle.setAttribute("aria-expanded", String(!collapsed));
+  store.set("sidebar", collapsed ? "collapsed" : "");
+}
+
+sidebarToggle.addEventListener("click", () => setSidebarCollapsed(!sidebarCollapsed));
+setSidebarCollapsed(sidebarCollapsed);
+
+// ───────────────────── Persistencia de pestañas ─────────────────────
+
+let restoring = false;
+
+function saveState() {
+  if (restoring) return;
+  const tabs = (ids) => ids.map((id) => {
+    const { name, agent, cwd, command, args, resumeId } = sessions.get(id);
+    return { name, agent, cwd, command, args, resumeId };
+  });
+  store.set("sessions", JSON.stringify({
+    version: 2,
+    ungrouped: tabs(root.ids),
+    groups: groups.map((g) => ({ name: g.name, color: g.color, collapsed: g.collapsed, tabs: tabs(g.ids) })),
+  }));
+}
+
+function restoreState() {
+  let data;
+  try { data = JSON.parse(store.get("sessions", "null")); } catch { return; }
+  if (!data) return;
+  // Formato anterior (un grupo automático por carpeta): se convierte a grupos con nombre.
+  if (Array.isArray(data)) {
+    data = {
+      groups: data.map((g) => ({
+        name: basename(g.cwd) || g.cwd,
+        collapsed: g.collapsed,
+        tabs: (g.tabs ?? []).map((t) => ({ ...t, cwd: g.cwd })),
+      })),
+    };
+  }
+  restoring = true;
+  for (const tab of data.ungrouped ?? []) {
+    if (tab?.agent) addSession(tab, { start: false });
+  }
+  for (const g of data.groups ?? []) {
+    const group = createGroup({ name: g.name, color: g.color, collapsed: !!g.collapsed });
+    for (const tab of g.tabs ?? []) {
+      if (tab?.agent) addSession(tab, { start: false, group });
+    }
+  }
+  restoring = false;
+}
+
+// ───────────────────── Arrastrar para reordenar ─────────────────────
+
+const dropLine = h("div", { className: "drop-line", hidden: true });
+/** Recuadro que muestra dónde quedaría una sesión soltada sobre el área principal. */
+const dropBox = h("div", { className: "drop-box", hidden: true });
+document.body.append(dropLine, dropBox);
+/** true justo después de soltar un arrastre, para ignorar el click que le sigue. */
+let suppressClick = false;
+
+/**
+ * Arrastre vertical con el puntero. `locate(ev)` devuelve dónde caería el elemento
+ * ({ target, line } para una línea de inserción, o { target, box, label } para un
+ * recuadro) o null si no hay destino válido;
+ * `commit(target)` aplica el movimiento al soltar.
+ */
+function enableDrag(handle, item, kind, locate, commit) {
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest("button, input")) return;
+    const startY = e.clientY;
+    let dragging = false;
+    let hit = null;
+
+    const move = (ev) => {
+      if (!dragging) {
+        if (Math.abs(ev.clientY - startY) < 6) return;
+        dragging = true;
+        item.classList.add("dragging");
+        document.body.classList.add("drag-active", `drag-${kind}`);
+      }
+      hit = locate(ev);
+      dropLine.hidden = !hit?.line;
+      dropBox.hidden = !hit?.box;
+      if (hit?.line) {
+        const { left, width, y } = hit.line;
+        Object.assign(dropLine.style, { left: `${left}px`, width: `${width}px`, top: `${y}px` });
+      }
+      if (hit?.box) {
+        const { left, top, width, height } = hit.box;
+        Object.assign(dropBox.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+        dropBox.dataset.label = hit.label;
+      }
+    };
+
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      if (!dragging) return;
+      item.classList.remove("dragging");
+      document.body.classList.remove("drag-active", `drag-${kind}`);
+      dropLine.hidden = true;
+      dropBox.hidden = true;
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 0);
+      if (hit) commit(hit.target);
+    };
+
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  });
+}
+
+/** Primer elemento cuyo punto medio queda por debajo del puntero (o null = al final). */
+function firstBelow(els, y) {
+  return els.find((el) => {
+    const r = el.getBoundingClientRect();
+    return y < r.top + r.height / 2;
+  }) ?? null;
+}
+
+/** Destino de una pestaña arrastrada: cualquier grupo (o la zona sin grupo) y posición. */
+function locateTabDrop(ev, dragged) {
+  // Zona = el grupo bajo el puntero; si no hay ninguno, el más cercano.
+  let zone = root;
+  let best = Infinity;
+  for (const g of allLists()) {
+    const r = g.el.getBoundingClientRect();
+    const dist = ev.clientY < r.top ? r.top - ev.clientY : ev.clientY > r.bottom ? ev.clientY - r.bottom : 0;
+    if (dist < best) {
+      best = dist;
+      zone = g;
+    }
+  }
+  const tabs = zone.collapsed ? [] : [...zone.listEl.children].filter((el) => el !== dragged);
+  const before = firstBelow(tabs, ev.clientY);
+  const box = zone.el.getBoundingClientRect();
+  const y = before
+    ? before.getBoundingClientRect().top - 3
+    : tabs.length ? tabs[tabs.length - 1].getBoundingClientRect().bottom + 1 : box.bottom - 2;
+  return {
+    target: { group: zone, beforeId: before?.dataset.id },
+    line: { left: box.left, width: box.width, y },
+  };
+}
+
+/** Destino de un grupo arrastrado: entre los demás grupos. */
+function locateGroupDrop(ev, dragged) {
+  const others = groups.filter((g) => g.el !== dragged);
+  if (!others.length) return null;
+  const beforeEl = firstBelow(others.map((g) => g.el), ev.clientY);
+  const box = tabsEl.getBoundingClientRect();
+  const y = beforeEl
+    ? beforeEl.getBoundingClientRect().top - 4
+    : others[others.length - 1].el.getBoundingClientRect().bottom + 2;
+  return {
+    target: { before: others.find((g) => g.el === beforeEl) ?? null },
+    line: { left: box.left + 8, width: box.width - 16, y },
+  };
+}
+
+/** Mueve `value` dentro de `list` para que quede delante de `beforeValue` (o al final). */
+function moveBefore(list, value, beforeValue) {
+  const from = list.indexOf(value);
+  if (from >= 0) list.splice(from, 1);
+  const i = beforeValue == null ? -1 : list.indexOf(beforeValue);
+  if (i < 0) list.push(value);
+  else list.splice(i, 0, value);
+}
+
+// ───────────────────────── Grupos ─────────────────────────
+// Como los grupos de pestañas de un navegador: el usuario los crea, les pone
+// nombre y color, y mueve las pestañas libremente entre ellos.
+
+const GROUP_COLORS = ["#8b92a1", "#4c8df6", "#e5534b", "#d9a400", "#3fb68b", "#e36bae", "#a475f9", "#2bb3c0"];
+
+/** Pestañas sin grupo: van arriba de todo, sin encabezado. */
+const root = { root: true, ids: [], listEl: h("div", { className: "group-list root-list" }) };
+root.el = root.listEl;
+
+const allLists = () => [root, ...groups];
+const groupOf = (s) => allLists().find((g) => g.ids.includes(s.id));
+const flatIds = () => allLists().flatMap((g) => g.ids);
+
+function createGroup({ name, color, collapsed = false } = {}) {
+  const g = {
+    id: crypto.randomUUID(),
+    name: name || "Nuevo grupo",
+    // El gris queda para quien lo elija; los automáticos rotan por los colores vivos.
+    color: color || GROUP_COLORS[1 + (groups.length % (GROUP_COLORS.length - 1))],
+    collapsed,
+    ids: [],
+    renaming: false,
+  };
+
+  const add = h("button", { className: "group-add", title: "Nueva sesión en este grupo", textContent: "+" });
+  add.addEventListener("click", (e) => { e.stopPropagation(); openDialog(undefined, undefined, g.id); });
+  const nameEl = h("span", { className: "group-name" });
+  nameEl.addEventListener("dblclick", (e) => { e.stopPropagation(); startGroupRename(g); });
+  const head = h("header", { className: "group-head" },
+    h("span", { className: "chev", textContent: "›" }),
+    h("span", { className: "group-color" }),
+    nameEl,
+    h("span", { className: "group-dot", title: "Hay sesiones esperando tu respuesta" }),
+    h("span", { className: "group-count" }),
+    add,
+  );
+  head.addEventListener("click", () => { if (!suppressClick && !g.renaming) toggleGroup(g); });
+  head.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    showMenu(e.clientX, e.clientY, [
+      { label: "Nueva sesión en este grupo", action: () => openDialog(undefined, undefined, g.id) },
+      { label: "Renombrar grupo", action: () => startGroupRename(g) },
+      { swatches: GROUP_COLORS, current: g.color, action: (c) => { g.color = c; updateGroup(g); saveState(); } },
+      { label: g.collapsed ? "Expandir" : "Contraer", action: () => toggleGroup(g) },
+      { separator: true },
+      { label: "Desagrupar", action: () => ungroup(g) },
+      { label: "Eliminar grupo", danger: true, action: () => closeGroup(g) },
+    ]);
+  });
+  g.listEl = h("div", { className: "group-list" });
+  g.el = h("section", { className: "group" }, head, g.listEl);
+  enableDrag(head, g.el, "group", (ev) => locateGroupDrop(ev, g.el), (target) => {
+    moveBefore(groups, g, target.before);
+    renderGroups();
+    saveState();
+  });
+  groups.push(g);
+  renderGroups();
+  saveState();
+  return g;
+}
+
+function startGroupRename(g) {
+  if (g.renaming) return;
+  if (sidebarCollapsed) setSidebarCollapsed(false);
+  g.renaming = true;
+  const input = h("input", { className: "tab-rename", value: g.name, maxLength: 40, spellcheck: false });
+  g.el.querySelector(".group-name").replaceChildren(input);
+  input.focus();
+  input.select();
+  const finish = (commit) => {
+    if (!g.renaming) return;
+    g.renaming = false;
+    const value = input.value.trim();
+    if (commit && value) g.name = value;
+    updateGroup(g);
+    saveState();
+  };
+  input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+
+function toggleGroup(g) {
+  g.collapsed = !g.collapsed;
+  updateGroup(g);
+  saveState();
+}
+
+function updateGroup(g) {
+  if (!g || g.root) return;
+  g.el.style.setProperty("--gc", g.color);
+  g.el.classList.toggle("collapsed", g.collapsed);
+  g.el.classList.toggle("empty", g.ids.length === 0);
+  g.el.classList.toggle("attention", g.ids.some((id) => sessions.get(id)?.attention));
+  if (!g.renaming) g.el.querySelector(".group-name").textContent = g.name;
+  g.el.querySelector(".group-count").textContent = g.ids.length;
+  g.el.querySelector(".group-head").title = g.name;
+}
+
+/** Mueve una pestaña a `group` (o a `root` para dejarla sin grupo), delante de `beforeId`. */
+function moveTab(s, group, beforeId) {
+  const from = groupOf(s);
+  from.ids.splice(from.ids.indexOf(s.id), 1);
+  moveBefore(group.ids, s.id, beforeId);
+  renderGroups();
+  saveState();
+}
+
+/** Disuelve el grupo: sus pestañas quedan sin grupo. */
+function ungroup(g) {
+  root.ids.push(...g.ids);
+  groups.splice(groups.indexOf(g), 1);
+  renderGroups();
+  saveState();
+}
+
+/** Cierra todas las sesiones del grupo y lo elimina. */
+async function closeGroup(g) {
+  const running = g.ids.filter((id) => isRunning(sessions.get(id))).length;
+  if (running) {
+    const ok = await ask(
+      `El grupo «${g.name}» tiene ${running === 1 ? "1 sesión" : `${running} sesiones`} en ejecución. ¿Eliminar el grupo y cerrar sus sesiones?`,
+      { title: "Eliminar grupo", kind: "warning", okLabel: "Eliminar grupo", cancelLabel: "Cancelar" },
+    );
+    if (!ok) return;
+  }
+  for (const id of [...g.ids]) await closeSession(id, { confirm: false });
+  const i = groups.indexOf(g);
+  if (i >= 0) groups.splice(i, 1);
+  renderGroups();
+  saveState();
+}
+
+/** Reconstruye la estructura de la barra lateral (los elementos de pestaña se reutilizan). */
+function renderGroups() {
+  tabsEl.replaceChildren(root.listEl, ...groups.map((g) => g.el));
+  for (const g of allLists()) {
+    g.listEl.replaceChildren(...g.ids.map((id) => sessions.get(id).tabEl));
+    updateGroup(g);
+  }
+}
+
+// ───────────────────────── Pestañas ─────────────────────────
+
+function subtitle(s) {
+  if (s.status === "saved") return "Guardada · click para retomar";
+  if (s.status === "exited") return s.code ? `Finalizado · código ${s.code}` : "Finalizado";
+  if (s.attention) return WAIT_LABEL[s.wait] ?? "Esperando tu respuesta";
+  const dir = basename(s.cwd);
+  if (s.title) return dir ? `${dir} · ${s.title}` : s.title;
+  return dir || agentLabel(s.agent);
+}
+
+const WAIT_LABEL = {
+  done: "Terminó · te toca",
+  permission: "Pide permiso",
+  input: "Necesita tu respuesta",
+  error: "Se detuvo por un error",
+};
+const STATUS_LABEL = { working: "Trabajando", exited: "Finalizado", saved: "Sin iniciar", waiting: "En reposo" };
+
+function renderTab(s) {
+  const tab = s.tabEl;
+  tab.classList.toggle("active", s.id === activeId);
+  // En vista dividida, la otra sesión visible también se marca.
+  tab.classList.toggle("shown", s.id !== activeId && visibleIds().includes(s.id));
+  if (s.pane) s.pane.querySelector(".pane-name").textContent = s.name;
+  tab.classList.toggle("attention", s.attention);
+  // Pedidos de permiso y preguntas bloquean al agente: se destacan más.
+  tab.classList.toggle("urgent", s.attention && ["permission", "input", "error"].includes(s.wait));
+  tab.dataset.status = s.status;
+  tab.title = [s.name, agentLabel(s.agent), s.cwd].filter(Boolean).join("\n");
+  if (!s.renaming) tab.querySelector(".tab-name").textContent = s.name;
+  tab.querySelector(".tab-sub").textContent = subtitle(s);
+  tab.querySelector(".status").title = s.attention ? "Esperando tu respuesta" : STATUS_LABEL[s.status];
+  updateGroup(groupOf(s));
+  updateWaitingPill();
+}
+
+function updateWaitingPill() {
+  const n = [...sessions.values()].filter((s) => s.attention).length;
+  waitingPill.hidden = n === 0;
+  waitingPill.textContent = n === 1 ? "1 esperando" : `${n} esperando`;
+}
+
+function buildTab(s) {
+  const close = h("button", { className: "tab-close", title: "Cerrar sesión", textContent: "×" });
+  close.addEventListener("click", (e) => { e.stopPropagation(); closeSession(s.id); });
+  const name = h("span", { className: "tab-name" });
+  name.addEventListener("dblclick", (e) => { e.stopPropagation(); startRename(s.id); });
+  const tab = h("div", { className: "tab", role: "tab", tabIndex: 0 },
+    logoEl(s.agent),
+    h("div", { className: "tab-text" }, name, h("span", { className: "tab-sub" })),
+    h("span", { className: "status" }),
+    close,
+  );
+  tab.dataset.id = s.id;
+  tab.addEventListener("click", () => { if (!suppressClick) select(s.id); });
+  tab.addEventListener("auxclick", (e) => { if (e.button === 1) closeSession(s.id); });
+  tab.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    const here = groupOf(s);
+    showMenu(e.clientX, e.clientY, [
+      s.status === "saved" ? { label: "Retomar", action: () => select(s.id) } : null,
+      s.status === "exited" ? { label: "Reiniciar sesión", action: () => restartSession(s.id) } : null,
+      view.length > 1 && view.includes(s.id)
+        ? { label: "Quitar de la vista", action: () => removeFromView(s.id) }
+        : activeId && !view.includes(s.id)
+          ? { label: "Abrir al lado", action: () => placeSession(s.id, view.indexOf(activeId) + 1) }
+          : null,
+      { label: "Renombrar", hint: "F2", action: () => startRename(s.id) },
+      { label: "Abrir carpeta", action: () => openFolder(s) },
+      { header: "Mover a" },
+      ...groups.filter((g) => g !== here).map((g) => ({ label: g.name, color: g.color, action: () => moveTab(s, g) })),
+      {
+        label: "Grupo nuevo…",
+        action: () => {
+          const g = createGroup();
+          moveTab(s, g);
+          startGroupRename(g);
+        },
+      },
+      here.root ? null : { label: "Quitar del grupo", action: () => moveTab(s, root) },
+      { separator: true },
+      { label: "Cerrar sesión", danger: true, action: () => closeSession(s.id) },
+    ]);
+  });
+  enableDrag(tab, tab, "tab", (ev) => locateMainDrop(ev, s.id) ?? locateTabDrop(ev, tab), (target) => {
+    if (target.main) dropInMain(s.id, target);
+    else moveTab(s, target.group, target.beforeId);
+  });
+  return tab;
+}
+
+// ───────────────────────── Menú contextual ─────────────────────────
+
+const menu = h("div", { className: "ctx-menu", hidden: true });
+menu.setAttribute("role", "menu");
+document.body.append(menu);
+
+/**
+ * Ítems admitidos: { label, hint?, color?, danger?, action }, { header },
+ * { separator } y { swatches: [colores], current, action(color) }. Los null se ignoran.
+ */
+function showMenu(x, y, items) {
+  menu.replaceChildren(...items.filter(Boolean).map((it) => {
+    if (it.separator) return h("div", { className: "menu-sep" });
+    if (it.header) return h("div", { className: "menu-header", textContent: it.header });
+    if (it.swatches) {
+      const row = h("div", { className: "menu-swatches" });
+      for (const color of it.swatches) {
+        const swatch = h("button", { type: "button", className: "swatch", title: "Color del grupo" });
+        swatch.classList.toggle("on", color === it.current);
+        swatch.style.background = color;
+        swatch.addEventListener("click", () => { hideMenu(); it.action(color); });
+        row.append(swatch);
+      }
+      return row;
+    }
+    const dot = it.color ? h("span", { className: "menu-dot" }) : null;
+    if (dot) dot.style.background = it.color;
+    const item = h("button", { type: "button", className: "menu-item" },
+      dot,
+      h("span", { className: "menu-label", textContent: it.label }),
+      it.hint ? h("kbd", { textContent: it.hint }) : null,
+    );
+    item.classList.toggle("danger", !!it.danger);
+    item.setAttribute("role", "menuitem");
+    item.addEventListener("click", () => { hideMenu(); it.action(); });
+    return item;
+  }));
+  menu.hidden = false;
+  // Mantenerlo dentro de la ventana.
+  const { width, height } = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, Math.min(x, innerWidth - width - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(y, innerHeight - height - 4))}px`;
+}
+
+function hideMenu() {
+  menu.hidden = true;
+}
+
+document.addEventListener("pointerdown", (e) => { if (!menu.contains(e.target)) hideMenu(); }, true);
+window.addEventListener("blur", hideMenu);
+
+function startRename(id) {
+  const s = sessions.get(id);
+  if (!s || s.renaming) return;
+  if (sidebarCollapsed) setSidebarCollapsed(false);
+  s.renaming = true;
+  const nameEl = s.tabEl.querySelector(".tab-name");
+  const input = h("input", { className: "tab-rename", value: s.name, maxLength: 60, spellcheck: false });
+  nameEl.replaceChildren(input);
+  input.focus();
+  input.select();
+  const finish = (commit) => {
+    if (!s.renaming) return;
+    s.renaming = false;
+    const value = input.value.trim();
+    if (commit && value) s.name = value;
+    renderTab(s);
+    saveState();
+    if (id === activeId) s.term?.focus();
+  };
+  input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+
+// ───────────────────────── Vista en columnas ─────────────────────────
+// El área principal muestra una o más sesiones lado a lado. `view` es la lista
+// ordenada de columnas y `weights` su ancho relativo; `activeId` es la enfocada.
+
+const view = [];
+const weights = [];
+const dividers = [];
+const MIN_COLUMN_PX = 160;
+
+/** Sesiones que se están viendo ahora, de izquierda a derecha. */
+const visibleIds = () => view;
+const sum = (list) => list.reduce((a, b) => a + b, 0);
+
+/** Posiciona paneles y divisores según `view` y `weights`. */
+function layoutPanes() {
+  const n = view.length;
+  const total = sum(weights) || 1;
+  const edges = [0]; // bordes de columna en %, n + 1 valores
+  for (const w of weights) edges.push(edges[edges.length - 1] + (w / total) * 100);
+  panesEl.classList.toggle("split", n > 1);
+  for (const s of sessions.values()) {
+    if (!s.pane) continue;
+    const i = view.indexOf(s.id);
+    s.pane.classList.toggle("active", i >= 0);
+    s.pane.classList.toggle("focused", s.id === activeId);
+    if (i < 0) continue;
+    // Márgenes: los del borde del área en los extremos, medio espacio entre columnas.
+    s.pane.style.left = `calc(${edges[i]}% + ${i === 0 ? 10 : 7}px)`;
+    s.pane.style.right = `calc(${100 - edges[i + 1]}% + ${i === n - 1 ? 4 : 7}px)`;
+  }
+  while (dividers.length < n - 1) {
+    const k = dividers.length;
+    const el = h("div", { className: "split-divider", title: "Arrastrá para repartir el espacio" });
+    el.addEventListener("pointerdown", (e) => dragDivider(e, k, el));
+    panesEl.append(el);
+    dividers.push(el);
+  }
+  dividers.forEach((el, k) => {
+    el.hidden = k >= n - 1;
+    if (!el.hidden) el.style.left = `calc(${edges[k + 1]}% - 3px)`;
+  });
+  requestAnimationFrame(fitVisible);
+}
+
+/** Arrastre del divisor entre las columnas k y k+1: reparte el ancho entre ambas. */
+function dragDivider(e, k, el) {
+  e.preventDefault();
+  el.setPointerCapture(e.pointerId);
+  el.classList.add("dragging-divider");
+  const move = (ev) => {
+    const box = panesEl.getBoundingClientRect();
+    const total = sum(weights);
+    const pair = weights[k] + weights[k + 1];
+    const min = Math.min(pair / 2, (MIN_COLUMN_PX / box.width) * total);
+    const wanted = ((ev.clientX - box.left) / box.width) * total - sum(weights.slice(0, k));
+    weights[k] = Math.min(pair - min, Math.max(min, wanted));
+    weights[k + 1] = pair - weights[k];
+    layoutPanes();
+  };
+  const end = () => {
+    el.removeEventListener("pointermove", move);
+    el.removeEventListener("pointerup", end);
+    el.removeEventListener("pointercancel", end);
+    el.classList.remove("dragging-divider");
+  };
+  el.addEventListener("pointermove", move);
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
+}
+
+function fitVisible() {
+  for (const id of view) {
+    const s = sessions.get(id);
+    if (!s?.term || !s.pane.clientWidth || !s.pane.clientHeight) continue;
+    try { s.fit.fit(); } catch { /* pane todavía sin tamaño */ }
+  }
+}
+
+/** Deja `id` como sesión enfocada y refresca todo lo que depende de eso. */
+function focusSession(id) {
+  const s = sessions.get(id);
+  activeId = id;
+  s.attention = false;
+  const g = groupOf(s);
+  if (g.collapsed) {
+    g.collapsed = false;
+    saveState();
+  }
+  layoutPanes();
+  for (const other of sessions.values()) renderTab(other);
+  updateEmpty();
+  s.tabEl.scrollIntoView({ block: "nearest" });
+  requestAnimationFrame(() => s.term.focus());
+}
+
+/**
+ * Activa una pestaña. Si era una sesión guardada, la lanza retomando su conversación.
+ * Si ya está en pantalla la enfoca; si no, ocupa el lugar de la columna enfocada.
+ */
+function select(id) {
+  const s = sessions.get(id);
+  if (!s) return;
+  if (!s.term) startSession(s, true);
+  if (!view.includes(id)) {
+    const i = view.indexOf(activeId);
+    if (i >= 0) {
+      view[i] = id;
+    } else {
+      view.splice(0, view.length, id);
+      weights.splice(0, weights.length, 1);
+    }
+  }
+  focusSession(id);
+}
+
+/**
+ * Coloca una sesión como columna en la posición `index` (o en lugar de la que
+ * está ahí, con `replace`). Si ya estaba en pantalla, la mueve.
+ */
+function placeSession(id, index, replace = false) {
+  const s = sessions.get(id);
+  if (!s) return;
+  if (!s.term) startSession(s, true);
+  const target = replace ? view[index] : null;
+  if (replace && (target == null || target === id)) return select(id);
+  const current = view.indexOf(id);
+  if (current >= 0) {
+    view.splice(current, 1);
+    weights.splice(current, 1);
+    if (current < index) index--;
+  }
+  if (replace) {
+    view[view.indexOf(target)] = id;
+  } else {
+    // La columna nueva entra con el ancho promedio de las que ya hay.
+    const average = weights.length ? sum(weights) / weights.length : 1;
+    view.splice(index, 0, id);
+    weights.splice(index, 0, average);
+  }
+  focusSession(id);
+}
+
+/** Saca una sesión de la pantalla (sigue corriendo en su pestaña). */
+function removeFromView(id) {
+  const i = view.indexOf(id);
+  if (i < 0) return;
+  view.splice(i, 1);
+  weights.splice(i, 1);
+  if (activeId === id) activeId = view[Math.min(i, view.length - 1)] ?? null;
+  layoutPanes();
+  for (const other of sessions.values()) renderTab(other);
+  updateEmpty();
+  sessions.get(activeId)?.term?.focus();
+}
+
+/**
+ * Destino al arrastrar una sesión sobre el área principal: a la izquierda o a la
+ * derecha de una columna, o en su lugar. Devuelve null fuera del área.
+ */
+function locateMainDrop(ev, id) {
+  const area = panesEl.getBoundingClientRect();
+  const { clientX: x, clientY: y } = ev;
+  if (x < area.left || x > area.right || y < area.top || y > area.bottom) return null;
+  const columns = view.map((vid) => sessions.get(vid)).filter((s) => s?.pane);
+  if (!columns.length) {
+    return {
+      target: { main: true, index: 0, replace: false },
+      box: { left: area.left + 8, top: area.top + 8, width: area.width - 16, height: area.height - 16 },
+      label: "Abrir acá",
+    };
+  }
+  let i = columns.findIndex((s) => x <= s.pane.getBoundingClientRect().right + 7);
+  if (i < 0) i = columns.length - 1;
+  const column = columns[i];
+  const r = column.pane.getBoundingClientRect();
+  const at = (x - r.left) / r.width;
+  const box = { left: r.left, top: r.top, width: r.width, height: r.height };
+  if (at < 0.3) {
+    return {
+      target: { main: true, index: i, replace: false },
+      box: { ...box, width: r.width / 2 },
+      label: `A la izquierda de «${column.name}»`,
+    };
+  }
+  if (at > 0.7) {
+    return {
+      target: { main: true, index: i + 1, replace: false },
+      box: { ...box, left: r.left + r.width / 2, width: r.width / 2 },
+      label: `A la derecha de «${column.name}»`,
+    };
+  }
+  // Soltar una sesión sobre sí misma no hace nada.
+  if (column.id === id) return { target: { main: true, noop: true }, box, label: "Dejar donde está" };
+  return { target: { main: true, index: i, replace: true }, box, label: `Reemplazar «${column.name}»` };
+}
+
+function dropInMain(id, target) {
+  if (!target.noop) placeSession(id, target.index, target.replace);
+}
+
+// ───────────────────── Soltar archivos del Explorador ─────────────────────
+// Tauri intercepta el arrastre nativo de archivos (el webview no recibe eventos
+// `drop` de HTML5) y lo entrega por este evento, con las rutas reales en disco.
+// Igual que en una terminal: la ruta se pega en el prompt de la sesión.
+
+/** Sesión en ejecución cuyo panel está bajo el punto (coordenadas CSS), o null. */
+function sessionAt(x, y) {
+  for (const id of view) {
+    const s = sessions.get(id);
+    if (!s?.pane || !isRunning(s)) continue;
+    const r = s.pane.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return s;
+  }
+  return null;
+}
+
+/** Rutas con espacios u otros caracteres especiales van entre comillas. */
+const quotePath = (p) => (/^[\w.:\\/~-]+$/.test(p) ? p : `"${p}"`);
+
+getCurrentWebview().onDragDropEvent(({ payload }) => {
+  if (payload.type === "leave" || dialog.open) {
+    dropBox.hidden = true;
+    return;
+  }
+  // La posición llega en píxeles físicos.
+  const x = payload.position.x / devicePixelRatio;
+  const y = payload.position.y / devicePixelRatio;
+  const s = sessionAt(x, y);
+  if (payload.type === "drop") {
+    dropBox.hidden = true;
+    if (!s || !payload.paths.length) return;
+    if (activeId !== s.id) select(s.id);
+    // `paste` respeta el modo de pegado del CLI (bracketed paste).
+    s.term.paste(payload.paths.map(quotePath).join(" ") + " ");
+    s.term.focus();
+    return;
+  }
+  // enter / over: mostrar dónde caería.
+  dropBox.hidden = !s;
+  if (s) {
+    const r = s.pane.getBoundingClientRect();
+    Object.assign(dropBox.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    dropBox.dataset.label = `Soltar en «${s.name}»`;
+  }
+}).catch(() => {});
+
+function cycle(delta) {
+  const ids = flatIds();
+  if (ids.length < 2) return;
+  const i = ids.indexOf(activeId);
+  select(ids[(i + delta + ids.length) % ids.length]);
+}
+
+function updateEmpty() {
+  emptyEl.hidden = activeId !== null;
+  const saved = [...sessions.values()].filter((s) => s.status === "saved").length;
+  $("#empty-title").textContent = saved
+    ? (saved === 1 ? "1 sesión guardada" : `${saved} sesiones guardadas`)
+    : sessions.size ? "Ninguna sesión seleccionada" : "Sin sesiones abiertas";
+  $("#empty-text").textContent = saved
+    ? "Elegí una en la barra lateral para retomarla, o abrí una nueva."
+    : "Elegí un agente para empezar.";
+  $("#resume-all").hidden = saved === 0;
+}
+
+// ───────────────────────── Sesiones ─────────────────────────
+
+/** Crea la pestaña. Con `start: false` queda guardada (sin proceso) hasta que se la elija. */
+function addSession(def, { start = true, group = root } = {}) {
+  const s = {
+    id: crypto.randomUUID(),
+    agent: def.agent,
+    cwd: def.cwd || homeDir,
+    command: def.command || "",
+    args: def.args || "",
+    // Identificador de conversación para poder retomarla (lo usa Claude Code).
+    resumeId: def.resumeId || crypto.randomUUID(),
+    name: def.name || agentLabel(def.agent),
+    title: "", status: "saved", attention: false, renaming: false, code: null,
+    // hooked: llegan hooks de Claude Code; wait: por qué espera (ver raiseAttention).
+    hooked: false, wait: null, pendingPermission: null,
+    term: null, fit: null, pane: null, resumed: false, startedAt: 0,
+  };
+  s.tabEl = buildTab(s);
+  sessions.set(s.id, s);
+  group.ids.push(s.id);
+  renderGroups();
+  renderTab(s);
+  if (start) {
+    startSession(s, false);
+    select(s.id);
+  }
+  updateEmpty();
+  saveState();
+  return s;
+}
+
+/** Argumentos de lanzamiento, agregando los de reanudación propios de cada CLI. */
+function launchArgs(s, resume) {
+  const own = s.args;
+  // Si el usuario ya eligió cómo retomar, no interferir.
+  if (/(^|\s)(-c|-r|--continue|--resume|--session-id|--conversation)(\s|=|$)/.test(own)) return own;
+  if (s.agent === "claude") return `${own} ${resume ? "--resume" : "--session-id"} ${s.resumeId}`.trim();
+  if (s.agent === "antigravity" && resume) return `${own} --continue`.trim();
+  return own;
+}
+
+async function launch(s, resume) {
+  s.resumed = resume;
+  s.startedAt = Date.now();
+  s.status = "working";
+  s.code = null;
+  renderTab(s);
+  try {
+    await invoke("create_session", {
+      id: s.id, agent: s.agent, command: s.command || null, args: launchArgs(s, resume) || null,
+      cwd: s.cwd || null, cols: s.term.cols, rows: s.term.rows,
+    });
+  } catch (err) {
+    s.term.writeln(`\x1b[31m${String(err)}\x1b[0m`);
+    s.status = "exited";
+    renderTab(s);
+  }
+}
+
+const FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>';
+
+/** Abre en el Explorador de Windows la carpeta donde corre la sesión. */
+function openFolder(s) {
+  invoke("open_folder", { path: s.cwd }).catch((err) => {
+    s.term?.writeln(`\r\n\x1b[31m${String(err)}\x1b[0m`);
+  });
+}
+
+/** Crea la terminal de la sesión y lanza su proceso. */
+function startSession(s, resume) {
+  const { id } = s;
+  // Encabezado del panel: solo se ve en vista dividida.
+  const closeBtn = h("button", { className: "pane-close", title: "Quitar de la vista (la sesión sigue abierta)", textContent: "×" });
+  closeBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    removeFromView(id);
+  });
+  const host = h("div", { className: "pane-term" });
+  // Botón flotante: abre la carpeta de la sesión en el Explorador.
+  const folderBtn = h("button", { className: "pane-folder", title: `Abrir carpeta\n${s.cwd}` });
+  folderBtn.setAttribute("aria-label", "Abrir carpeta de la sesión");
+  folderBtn.innerHTML = FOLDER_ICON;
+  folderBtn.addEventListener("click", () => {
+    openFolder(s);
+    s.term.focus();
+  });
+  host.append(folderBtn);
+  // Con varias columnas el botón de carpeta vive en el encabezado, para no tapar la terminal.
+  const headFolder = h("button", { className: "pane-close pane-head-folder", title: folderBtn.title });
+  headFolder.innerHTML = FOLDER_ICON;
+  headFolder.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openFolder(s);
+  });
+  const head = h("header", { className: "pane-head", title: "Arrastrá para mover esta columna" },
+    logoEl(s.agent), h("span", { className: "pane-name", textContent: s.name }), headFolder, closeBtn);
+  s.pane = h("div", { className: "pane" }, head, host);
+  // Un click en cualquier parte del panel lo convierte en la columna enfocada.
+  s.pane.addEventListener("pointerdown", () => { if (activeId !== id) select(id); }, true);
+  // El encabezado se puede arrastrar para reubicar la columna.
+  enableDrag(head, s.pane, "pane", (ev) => locateMainDrop(ev, id), (target) => dropInMain(id, target));
+  panesEl.append(s.pane);
+
+  const term = new Terminal({
+    fontFamily: TERM_FONT,
+    fontSize: 13,
+    cursorBlink: true,
+    scrollback: 10000,
+    allowProposedApi: true,
+    // ConPTY moderno (Windows 11): xterm delega el reflow de líneas en él.
+    windowsPty: { backend: "conpty", buildNumber: 22000 },
+    theme: TERM_THEMES[resolvedTheme],
+  });
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  term.open(host);
+  // WebGL dibuja bloques y líneas de caja pixel a pixel; si el contexto se pierde
+  // (hay un límite por página), xterm vuelve solo al renderer DOM.
+  try {
+    const webgl = new WebglAddon();
+    webgl.onContextLoss(() => webgl.dispose());
+    term.loadAddon(webgl);
+  } catch { /* sin WebGL: renderer DOM */ }
+  s.term = term;
+  s.fit = fit;
+  // El pane oculto igual tiene tamaño (visibility), así que se puede medir ya.
+  try { fit.fit(); } catch { /* se ajusta al activarse */ }
+
+  const send = (data) => invoke("write_session", { id, data }).catch(() => {});
+  term.onData(send);
+  term.onResize(({ cols, rows }) => invoke("resize_session", { id, cols, rows }).catch(() => {}));
+  term.attachCustomKeyEventHandler((e) => {
+    const key = e.key.toLowerCase();
+    // Shift+Enter → salto de línea (ESC + CR), como en la terminal de VS Code.
+    if (e.key === "Enter" && e.shiftKey) {
+      if (e.type === "keydown") send("\x1b\r");
+      return false;
+    }
+    if (e.type !== "keydown") return true;
+    if (e.ctrlKey && key === "c" && (e.shiftKey || term.hasSelection())) {
+      navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+      term.clearSelection();
+      return false;
+    }
+    // Ctrl+V: dejar que el navegador dispare `paste`; xterm lo toma de ahí.
+    if (e.ctrlKey && key === "v") return false;
+    // Atajos globales de la app.
+    if (e.ctrlKey && e.key === "Tab") return false;
+    if (e.ctrlKey && e.shiftKey && (key === "t" || key === "b")) return false;
+    if (e.key === "F2") return false;
+    return true;
+  });
+
+  launch(s, resume);
+}
+
+/** Vuelve a lanzar una sesión finalizada en la misma pestaña, con conversación nueva. */
+function restartSession(id) {
+  const s = sessions.get(id);
+  if (!s || s.status !== "exited") return;
+  s.resumeId = crypto.randomUUID();
+  s.term.reset();
+  launch(s, false);
+  saveState();
+  select(id);
+}
+
+async function closeSession(id, { confirm = true } = {}) {
+  const s = sessions.get(id);
+  if (!s) return;
+  if (isRunning(s)) {
+    if (confirm) {
+      const ok = await ask(`«${s.name}» sigue en ejecución. ¿Cerrar la sesión?`, {
+        title: "Cerrar sesión", kind: "warning", okLabel: "Cerrar", cancelLabel: "Cancelar",
+      });
+      if (!ok) return;
+    }
+    invoke("close_session", { id }).catch(() => {});
+  }
+  const ids = flatIds();
+  const next = ids[ids.indexOf(id) + 1] ?? ids[ids.indexOf(id) - 1];
+  const g = groupOf(s);
+  g.ids.splice(g.ids.indexOf(id), 1);
+  sessions.delete(id);
+  s.term?.dispose();
+  s.pane?.remove();
+  renderGroups();
+  if (view.includes(id)) {
+    removeFromView(id);
+    // Si no quedó nada en pantalla, mostrar la pestaña vecina (sin lanzar una guardada).
+    if (!view.length && next && sessions.get(next).term) select(next);
+  }
+  updateEmpty();
+  updateWaitingPill();
+  saveState();
+}
+
+$("#resume-all").addEventListener("click", () => {
+  const saved = flatIds().map((id) => sessions.get(id)).filter((s) => s.status === "saved");
+  for (const s of saved) startSession(s, true);
+  if (saved.length) select(saved[0].id);
+});
+
+// ───────────────────── Eventos del backend ─────────────────────
+
+const decode = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+
+listen("pty-output", ({ payload }) => {
+  sessions.get(payload.id)?.term?.write(decode(payload.data));
+});
+
+/**
+ * Marca que la sesión necesita al usuario y avisa (pestaña, barra de tareas, toast).
+ * `reason`: "done" (terminó), "permission" (pide permiso), "input" (hace una pregunta),
+ * "error" (se cortó por un error) o null cuando solo lo sugiere la heurística de salida.
+ */
+function raiseAttention(s, reason, detail) {
+  s.pendingPermission = null;
+  // El mismo pedido puede llegar por dos eventos distintos: avisar una sola vez.
+  if (reason && s.wait === reason && s.status === "waiting") return;
+  s.status = "waiting";
+  s.wait = reason;
+  const focused = document.hasFocus();
+  // Si la estás mirando, no hace falta avisar.
+  if (!(focused && visibleIds().includes(s.id))) s.attention = true;
+  if (focused) return;
+  invoke("request_attention").catch(() => {});
+  if (!notifyOn) return;
+  const agent = agentLabel(s.agent);
+  const where = basename(s.cwd);
+  const body =
+    reason === "permission" ? `${agent} pide permiso${detail ? `: ${detail}` : ""}`
+    : reason === "input" ? `${agent} necesita tu respuesta${detail ? `: ${detail}` : ""}`
+    : reason === "error" ? `${agent} se detuvo por un error · ${where}`
+    : reason === "done" ? `${agent} terminó · ${where}`
+    : `${agent} está esperando tu respuesta · ${where}`;
+  invoke("notify", { id: s.id, title: s.name, body }).catch(() => {});
+}
+
+// Heurística de salida del PTY: vale para cualquier CLI.
+listen("session-state", ({ payload }) => {
+  const s = sessions.get(payload.id);
+  if (!s || !isRunning(s)) return;
+  if (s.hooked) {
+    // Con hooks, la heurística solo mueve el indicador de actividad; los avisos
+    // los dan los hooks, que saben exactamente qué pasó.
+    if (payload.state === "working") {
+      // Un aviso de "terminó" sin ver no se pisa por un redibujado de pantalla.
+      if (!(s.wait === "done" && s.attention)) {
+        s.status = "working";
+        s.attention = false;
+        s.wait = null;
+      }
+    } else if (s.pendingPermission && Date.now() - s.pendingPermission.at < 4000) {
+      // Pidió permiso y se quedó quieto: el diálogo está en pantalla esperándote.
+      raiseAttention(s, "permission", s.pendingPermission.detail);
+    } else if (s.status === "working") {
+      // Quedó en silencio sin avisar que terminó (p. ej. lo interrumpiste con Esc).
+      s.status = "waiting";
+    }
+  } else if (payload.state === "working") {
+    s.status = "working";
+    s.attention = false;
+    s.wait = null;
+  } else if (payload.attention) {
+    raiseAttention(s, null);
+  } else {
+    s.status = "waiting";
+  }
+  renderTab(s);
+});
+
+// Hooks de Claude Code: señal exacta de qué está pasando en la sesión.
+const hookLog = [];
+listen("agent-hook", ({ payload }) => {
+  hookLog.push({ ...payload, at: Date.now() });
+  if (hookLog.length > 200) hookLog.shift();
+  const s = sessions.get(payload.id);
+  if (!s || !isRunning(s)) return;
+  s.hooked = true;
+  switch (payload.event) {
+    case "UserPromptSubmit":
+      s.status = "working";
+      s.attention = false;
+      s.wait = null;
+      s.pendingPermission = null;
+      break;
+    case "PermissionRequest":
+      // Se dispara también cuando el modo automático resuelve el permiso solo, así
+      // que todavía no es un aviso: se confirma si la sesión queda quieta (ver la
+      // heurística) o cuando Claude manda su notificación de permiso.
+      s.pendingPermission = { at: Date.now(), detail: payload.toolName ? `usar ${payload.toolName}` : "" };
+      break;
+    case "Stop":
+      raiseAttention(s, "done");
+      break;
+    case "StopFailure":
+      raiseAttention(s, "error");
+      break;
+    case "Notification": {
+      const type = payload.notificationType ?? "";
+      const message = payload.message ?? "";
+      if (type === "permission_prompt") {
+        raiseAttention(s, "permission", s.pendingPermission?.detail || message);
+      } else if (["elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"].includes(type)) {
+        raiseAttention(s, "input", message);
+      } else if (type === "idle_prompt" && s.status === "working") {
+        // Recordatorio de inactividad: solo sirve si no habíamos avisado ya.
+        raiseAttention(s, "done");
+      }
+      // El resto (login, cuotas, plugins…) no requiere que hagas nada en la sesión.
+      break;
+    }
+    default: // SessionStart y otros: solo confirman que los hooks están activos.
+  }
+  renderTab(s);
+});
+
+// Click en una notificación de Windows: ir a esa sesión.
+listen("focus-session", ({ payload }) => select(payload));
+
+listen("session-title", ({ payload }) => {
+  const s = sessions.get(payload.id);
+  if (!s) return;
+  const title = payload.title.trim();
+  // ConPTY arranca con la ruta del ejecutable como título: no aporta nada.
+  if (!title || /\.(exe|cmd|bat|com)\b/i.test(title)) return;
+  s.title = title;
+  renderTab(s);
+});
+
+listen("session-exit", ({ payload }) => {
+  const s = sessions.get(payload.id);
+  if (!s?.term) return;
+  // Retomar falló enseguida (p. ej. no había conversación previa): arrancar de cero.
+  if (s.resumed && payload.code && Date.now() - s.startedAt < 10000) {
+    if (s.agent === "claude") s.resumeId = crypto.randomUUID();
+    s.term.writeln("\r\n\x1b[90m[no había una conversación para retomar; iniciando una nueva]\x1b[0m\r\n");
+    launch(s, false);
+    saveState();
+    return;
+  }
+  s.status = "exited";
+  s.code = payload.code;
+  s.attention = false;
+  s.term.writeln(`\r\n\x1b[90m[proceso finalizado${payload.code ? ` · código ${payload.code}` : ""}]\x1b[0m`);
+  renderTab(s);
+});
+
+window.addEventListener("focus", () => {
+  for (const id of visibleIds()) {
+    const s = sessions.get(id);
+    if (s?.attention) {
+      s.attention = false;
+      renderTab(s);
+    }
+  }
+});
+
+new ResizeObserver(() => requestAnimationFrame(fitVisible)).observe(panesEl);
+
+document.addEventListener("keydown", (e) => {
+  if (!menu.hidden && e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    hideMenu();
+    return;
+  }
+  if (dialog.open) return;
+  const key = e.key.toLowerCase();
+  if (e.ctrlKey && e.key === "Tab") {
+    e.preventDefault();
+    cycle(e.shiftKey ? -1 : 1);
+  } else if (e.ctrlKey && e.shiftKey && key === "t") {
+    e.preventDefault();
+    openDialog();
+  } else if (e.ctrlKey && e.shiftKey && key === "b") {
+    e.preventDefault();
+    setSidebarCollapsed(!sidebarCollapsed);
+  } else if (e.key === "F2" && activeId) {
+    e.preventDefault();
+    startRename(activeId);
+  }
+}, true);
+
+// ───────────────────── Diálogo "Nueva sesión" ─────────────────────
+
+const dialog = $("#new-dialog");
+const picker = $("#agent-picker");
+const fName = $("#f-name");
+const fCwd = $("#f-cwd");
+const fArgs = $("#f-args");
+const fCommand = $("#f-command");
+const fError = $("#f-error");
+const fGroup = $("#f-group");
+let pickedAgent = "claude";
+
+function agentCard(agent, onPick) {
+  const card = h("button", { type: "button", className: "agent-card" },
+    logoEl(agent.id),
+    h("span", { className: "agent-label", textContent: agent.label }),
+    agent.available ? null : h("span", { className: "agent-missing", textContent: "no instalado" }),
+  );
+  card.dataset.agent = agent.id;
+  card.disabled = !agent.available;
+  card.title = agent.path ?? (agent.available ? "" : "No se encontró en el PATH");
+  card.addEventListener("click", () => onPick(agent.id));
+  return card;
+}
+
+function pick(id) {
+  pickedAgent = id;
+  for (const card of picker.children) card.classList.toggle("picked", card.dataset.agent === id);
+  $("#field-command").hidden = id !== "custom";
+  $("#field-args").hidden = id === "custom";
+  fName.placeholder = agentLabel(id);
+}
+
+/**
+ * Abre el diálogo. `cwd` fuerza la carpeta (p. ej. al invocar `agent` desde una
+ * terminal) y `groupId` preselecciona el grupo donde quedará la pestaña.
+ */
+function openDialog(agentId, cwd, groupId) {
+  if (dialog.open) {
+    if (cwd) fCwd.value = cwd;
+    return;
+  }
+  hideMenu();
+  const remembered = store.get("lastAgent", "claude");
+  const usable = (id) => agents.some((a) => a.id === id && a.available);
+  const initial = [agentId, remembered, "claude"].find(usable) ?? agents.find((a) => a.available)?.id ?? "custom";
+  fName.value = "";
+  fArgs.value = "";
+  fError.hidden = true;
+  fCwd.value = cwd || store.get("lastCwd", fCwd.value);
+  fGroup.replaceChildren(
+    h("option", { value: "", textContent: "Sin grupo" }),
+    ...groups.map((g) => h("option", { value: g.id, textContent: g.name })),
+  );
+  fGroup.value = groupId ?? "";
+  $("#field-group").hidden = groups.length === 0;
+  pick(initial);
+  dialog.showModal();
+  fName.focus();
+}
+
+$("#new-btn").addEventListener("click", () => openDialog());
+$("#new-group-btn").addEventListener("click", () => startGroupRename(createGroup()));
+$("#f-cancel").addEventListener("click", () => dialog.close());
+$("#f-browse").addEventListener("click", async () => {
+  const dir = await pickFolder({ directory: true, defaultPath: fCwd.value || undefined, title: "Carpeta de trabajo" });
+  if (typeof dir === "string") fCwd.value = dir;
+});
+
+$("#new-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (pickedAgent === "custom" && !fCommand.value.trim()) {
+    fError.textContent = "Escribí el comando a ejecutar.";
+    fError.hidden = false;
+    return;
+  }
+  const cwd = fCwd.value.trim();
+  store.set("lastAgent", pickedAgent);
+  if (cwd) store.set("lastCwd", cwd);
+  dialog.close();
+  addSession({
+    agent: pickedAgent,
+    name: fName.value.trim(),
+    cwd,
+    command: fCommand.value.trim(),
+    args: fArgs.value.trim(),
+  }, { group: groups.find((g) => g.id === fGroup.value) ?? root });
+});
+
+// ───────────────────────── Arranque ─────────────────────────
+
+async function init() {
+  const [list, home] = await Promise.all([invoke("list_agents"), invoke("home_dir")]);
+  agents = [...list, { id: "custom", label: "Otro comando", available: true, path: null }];
+  homeDir = home ?? "";
+  fCwd.value = homeDir;
+  picker.replaceChildren(...agents.map((a) => agentCard(a, pick)));
+  $("#quick-launch").replaceChildren(
+    ...agents.filter((a) => a.available).map((a) => agentCard(a, (id) => openDialog(id))),
+  );
+  // La terminal mide los glifos al crearse: la fuente tiene que estar cargada antes.
+  await Promise.all(
+    ["", "bold ", "italic ", "italic bold "].map((style) => document.fonts.load(style + '13px "JetBrains Mono"')),
+  ).catch(() => {});
+  restoreState();
+  renderGroups();
+  updateEmpty();
+  // Si la app se abrió con `agent` desde una carpeta, ir directo al selector ahí.
+  const dir = await invoke("launch_dir");
+  if (dir) openDialog(undefined, dir);
+  // Mismo pedido, pero llegado a una instancia que ya estaba abierta.
+  listen("open-request", ({ payload }) => openDialog(undefined, payload));
+}
+
+for (const btn of document.querySelectorAll("[data-theme-opt]")) {
+  btn.addEventListener("click", () => setThemeMode(btn.dataset.themeOpt));
+}
+setThemeMode(store.get("theme", "system"));
+renderNotifyToggle();
+
+init();
+
+// Para depurar desde DevTools.
+window.agentDeck = { sessions, groups, root, activeId: () => activeId, view: () => view, hookLog };

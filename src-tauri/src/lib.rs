@@ -1,0 +1,87 @@
+mod agents;
+mod hooks;
+mod notify;
+mod pty;
+mod scanner;
+mod shell;
+
+use std::sync::Mutex;
+use tauri::{Emitter, Manager};
+
+/// Carpeta pedida al arrancar con `--here` (se consume una sola vez).
+struct LaunchDir(Mutex<Option<String>>);
+
+/// Hace parpadear el ícono en la barra de tareas (cuando una sesión pide atención
+/// y la ventana no tiene foco).
+#[tauri::command]
+fn request_attention(window: tauri::WebviewWindow) {
+    let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+}
+
+#[tauri::command]
+fn home_dir() -> Option<String> {
+    std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()
+}
+
+#[tauri::command]
+fn launch_dir(state: tauri::State<'_, LaunchDir>) -> Option<String> {
+    state.0.lock().unwrap().take()
+}
+
+pub fn run() {
+    let args: Vec<String> = std::env::args().collect();
+    // Invocado por Claude Code como hook: reenviar el evento a la app y salir.
+    if args.iter().any(|a| a == hooks::HOOK_FLAG) {
+        hooks::run_client();
+        return;
+    }
+    let cwd = std::env::current_dir()
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned());
+    let launch_dir_arg = shell::here_dir(&args, cwd);
+
+    let mut builder = tauri::Builder::default();
+    // Solo en builds de desarrollo: AGENTDECK_DEV_MULTI permite una segunda instancia,
+    // para probar sin tocar la que el usuario tenga abierta.
+    let allow_multi = cfg!(debug_assertions) && std::env::var_os("AGENTDECK_DEV_MULTI").is_some();
+    if !allow_multi {
+        // Debe ir primero: si ya hay una instancia, esta le pasa el pedido y termina.
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            if let Some(dir) = shell::here_dir(&argv, Some(cwd)) {
+                let _ = app.emit("open-request", dir);
+            }
+        }));
+    }
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .manage(pty::Sessions::default())
+        .manage(LaunchDir(Mutex::new(launch_dir_arg)))
+        .setup(|app| {
+            notify::register(app.handle());
+            app.manage(hooks::start(app.handle()));
+            shell::register_context_menu();
+            pty::spawn_monitor(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            agents::list_agents,
+            pty::create_session,
+            pty::write_session,
+            pty::resize_session,
+            pty::close_session,
+            request_attention,
+            home_dir,
+            launch_dir,
+            notify::notify,
+            shell::open_folder,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error al iniciar AgentDeck");
+}
