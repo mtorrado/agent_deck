@@ -125,12 +125,21 @@ pub fn create_session(
             cmd.cwd(dir);
         }
         None => {
-            if let Ok(home) = std::env::var("USERPROFILE") {
+            if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
                 cmd.cwd(home);
             }
         }
     }
-    cmd.env("COLORTERM", "truecolor");    // Si AgentDeck se lanzó desde dentro de una sesión de Claude Code, no heredar
+    cmd.env("COLORTERM", "truecolor");
+    // Una app abierta desde Finder no trae las variables de una terminal.
+    #[cfg(not(windows))]
+    {
+        cmd.env("TERM", "xterm-256color");
+        if std::env::var_os("LANG").is_none() {
+            cmd.env("LANG", "en_US.UTF-8");
+        }
+    }
+    // Si AgentDeck se lanzó desde dentro de una sesión de Claude Code, no heredar
     // sus marcas de entorno a los agentes hijos.
     for marker in ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_CHILD_SESSION"] {
         cmd.env_remove(marker);

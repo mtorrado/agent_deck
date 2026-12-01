@@ -22,8 +22,13 @@ const AGENTS: &[AgentDef] = &[
     AgentDef { id: "opencode", label: "opencode", programs: &["opencode"], default_args: &[] },
     AgentDef { id: "qwen", label: "Qwen Code", programs: &["qwen"], default_args: &[] },
     AgentDef { id: "aider", label: "Aider", programs: &["aider"], default_args: &[] },
+    #[cfg(windows)]
     AgentDef { id: "shell", label: "PowerShell", programs: &["pwsh", "powershell"], default_args: &["-NoLogo"] },
+    #[cfg(windows)]
     AgentDef { id: "cmd", label: "CMD", programs: &["cmd"], default_args: &[] },
+    // Shell de login, para que cargue el perfil del usuario como una terminal normal.
+    #[cfg(not(windows))]
+    AgentDef { id: "shell", label: "Terminal", programs: &["zsh", "bash", "sh"], default_args: &["-l"] },
 ];
 
 #[derive(Serialize)]
@@ -90,8 +95,18 @@ pub fn command_line(agent: &str, custom: Option<&str>) -> Result<(String, Vec<St
 
 /// Busca un ejecutable por nombre en el PATH (o lo valida si ya es una ruta).
 pub fn resolve(name: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
     const EXTS: &[&str] = &["exe", "cmd", "bat", "com"];
 
+    // En Unix los ejecutables no llevan extensión: alcanza con que el archivo exista
+    // y tenga permiso de ejecución.
+    #[cfg(not(windows))]
+    let with_exts = |base: &Path| -> Option<PathBuf> {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = std::fs::metadata(base).ok()?;
+        (meta.is_file() && meta.permissions().mode() & 0o111 != 0).then(|| base.to_path_buf())
+    };
+    #[cfg(windows)]
     let with_exts = |base: &Path| -> Option<PathBuf> {
         if base.extension().is_some() && base.is_file() {
             return Some(base.to_path_buf());
@@ -113,6 +128,41 @@ pub fn resolve(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&path_var)
         .filter(|dir| !dir.as_os_str().is_empty())
         .find_map(|dir| with_exts(&dir.join(name)))
+}
+
+/// Las apps gráficas de macOS (abiertas desde Finder o el Dock) arrancan con un PATH
+/// mínimo, sin Homebrew ni npm, así que no encontrarían ningún agente. Esto toma el
+/// PATH real del shell de login del usuario. Los PTY lo heredan.
+#[cfg(not(windows))]
+pub fn adopt_login_shell_path() {
+    use std::{
+        process::{Command, Stdio},
+        sync::mpsc,
+        thread,
+        time::Duration,
+    };
+
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        // `env` en vez de `echo $PATH`: da el mismo formato en zsh, bash y fish.
+        let out = Command::new(shell)
+            .args(["-ilc", "env"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output();
+        let _ = tx.send(out);
+    });
+    // Un perfil de shell lento o roto no debe impedir que la app abra.
+    let Ok(Ok(out)) = rx.recv_timeout(Duration::from_secs(5)) else {
+        return;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    if let Some(path) = text.lines().rev().find_map(|l| l.strip_prefix("PATH=")) {
+        if !path.is_empty() {
+            std::env::set_var("PATH", path);
+        }
+    }
 }
 
 /// Separa una línea de comando en argumentos respetando comillas dobles.

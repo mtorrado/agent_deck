@@ -56,6 +56,7 @@ const LIGHT_TERM = {
 };
 
 const TERM_THEMES = { dark: DARK_TERM, light: LIGHT_TERM };
+const IS_WINDOWS = navigator.userAgent.includes("Windows");
 const TERM_FONT = '"JetBrains Mono", "Cascadia Mono", Consolas, "Courier New", monospace';
 
 function h(tag, props = {}, ...children) {
@@ -104,7 +105,7 @@ function setThemeMode(mode) {
 
 systemDark.addEventListener("change", applyTheme);
 
-// ───────────────────── Notificaciones de Windows ─────────────────────
+// ───────────────────── Notificaciones del sistema ─────────────────────
 
 const notifyBtn = $("#notify-toggle");
 let notifyOn = store.get("notify", "1") === "1";
@@ -112,7 +113,7 @@ let notifyOn = store.get("notify", "1") === "1";
 function renderNotifyToggle() {
   notifyBtn.classList.toggle("on", notifyOn);
   notifyBtn.setAttribute("aria-pressed", String(notifyOn));
-  notifyBtn.title = `Notificaciones de Windows: ${notifyOn ? "activadas" : "desactivadas"}`;
+  notifyBtn.title = `Notificaciones del sistema: ${notifyOn ? "activadas" : "desactivadas"}`;
 }
 
 notifyBtn.addEventListener("click", () => {
@@ -948,7 +949,7 @@ async function launch(s, resume) {
 
 const FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>';
 
-/** Abre en el Explorador de Windows la carpeta donde corre la sesión. */
+/** Abre en el explorador de archivos la carpeta donde corre la sesión. */
 function openFolder(s) {
   invoke("open_folder", { path: s.cwd }).catch((err) => {
     s.term?.writeln(`\r\n\x1b[31m${String(err)}\x1b[0m`);
@@ -997,7 +998,7 @@ function startSession(s, resume) {
     scrollback: 10000,
     allowProposedApi: true,
     // ConPTY moderno (Windows 11): xterm delega el reflow de líneas en él.
-    windowsPty: { backend: "conpty", buildNumber: 22000 },
+    ...(IS_WINDOWS ? { windowsPty: { backend: "conpty", buildNumber: 22000 } } : {}),
     theme: TERM_THEMES[resolvedTheme],
   });
   const fit = new FitAddon();
@@ -1205,7 +1206,7 @@ listen("agent-hook", ({ payload }) => {
   renderTab(s);
 });
 
-// Click en una notificación de Windows: ir a esa sesión.
+// Click en una notificación (solo Windows avisa del click): ir a esa sesión.
 listen("focus-session", ({ payload }) => select(payload));
 
 listen("session-title", ({ payload }) => {

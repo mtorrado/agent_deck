@@ -1,21 +1,31 @@
-//! Notificaciones nativas de Windows (toasts) cuando un agente queda esperando.
+//! Notificaciones nativas cuando un agente queda esperando: toasts en Windows,
+//! el centro de notificaciones del sistema en macOS y Linux.
 
+#[cfg(windows)]
 use std::path::PathBuf;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::AppHandle;
+#[cfg(windows)]
+use tauri::{Emitter, Manager};
+#[cfg(windows)]
 use tauri_winrt_notification::{Duration, IconCrop, Sound, Toast};
+#[cfg(windows)]
 use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
 /// AppUserModelID con el que Windows identifica al emisor del toast.
 /// Coincide con el `identifier` de tauri.conf.json (el que usa el instalador).
+#[cfg(windows)]
 const APP_ID: &str = "dev.agentdeck.app";
+#[cfg(windows)]
 const ICON_PNG: &[u8] = include_bytes!("../icons/128x128.png");
 
+#[cfg(windows)]
 fn icon_path(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_local_data_dir().ok()?.join("toast-icon.png"))
 }
 
 /// Registra el AppUserModelID en HKCU para que los toasts muestren "AgentDeck"
 /// con su ícono aunque la app no esté instalada (sin acceso directo en el menú Inicio).
+#[cfg(windows)]
 pub fn register(app: &AppHandle) {
     let icon = icon_path(app);
     if let Some(path) = &icon {
@@ -35,6 +45,7 @@ pub fn register(app: &AppHandle) {
 
 /// Muestra un toast. Al hacer click, trae la ventana al frente y le pide al
 /// frontend que active la sesión `id`.
+#[cfg(windows)]
 #[tauri::command]
 pub fn notify(app: AppHandle, id: String, title: String, body: String) -> Result<(), String> {
     let mut toast = Toast::new(APP_ID)
@@ -56,6 +67,25 @@ pub fn notify(app: AppHandle, id: String, title: String, body: String) -> Result
             let _ = handle.emit("focus-session", &id);
             Ok(())
         })
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+/// Fuera de Windows no hay nada que registrar: el sistema identifica a la app por su bundle.
+#[cfg(not(windows))]
+pub fn register(_app: &AppHandle) {}
+
+/// Muestra una notificación del sistema. Al hacer click, el sistema trae la app al
+/// frente; la sesión `id` no se puede seleccionar desde acá (la API no avisa del click).
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn notify(app: AppHandle, id: String, title: String, body: String) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    let _ = id;
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
         .show()
         .map_err(|e| e.to_string())
 }

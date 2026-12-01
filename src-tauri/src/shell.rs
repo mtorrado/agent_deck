@@ -1,13 +1,16 @@
-//! Integración con el shell de Windows: el flag `--here` y la entrada
-//! "Abrir AgentDeck aquí" del menú contextual del Explorador.
+//! Integración con el sistema: el flag `--here`, abrir carpetas en el explorador
+//! de archivos y (solo Windows) la entrada "Abrir AgentDeck aquí" del menú
+//! contextual del Explorador.
 
 use std::path::Path;
+#[cfg(windows)]
 use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
 /// Pide abrir el selector de agente en una carpeta: `--here [carpeta]`.
 /// Sin carpeta explícita se usa el directorio desde el que se lanzó el proceso.
 pub const HERE_FLAG: &str = "--here";
 
+#[cfg(windows)]
 const MENU_LABEL: &str = "Abrir AgentDeck aquí";
 
 /// Carpeta pedida por `--here`, si el flag está presente.
@@ -25,6 +28,7 @@ pub fn here_dir(args: &[String], cwd: Option<String>) -> Option<String> {
 /// Registra (o actualiza) la entrada del menú contextual para carpetas y para el
 /// fondo de una carpeta, apuntando al ejecutable actual. Solo en builds release,
 /// para que un build de desarrollo no pise la ruta.
+#[cfg(windows)]
 pub fn register_context_menu() {
     if cfg!(debug_assertions) {
         return;
@@ -49,6 +53,10 @@ pub fn register_context_menu() {
         }
     }
 }
+
+/// Solo Windows tiene esta entrada de menú contextual.
+#[cfg(not(windows))]
+pub fn register_context_menu() {}
 
 #[cfg(test)]
 mod tests {
@@ -83,6 +91,7 @@ mod tests {
             Some(tmp)
         );
         // Raíz de unidad tal como la entrega el Explorador (`"C:\"` → `C:"`).
+        #[cfg(windows)]
         assert_eq!(
             here_dir(&args(&["app.exe", "--here", "C:\""]), None),
             Some("C:\\".into())
@@ -95,15 +104,22 @@ mod tests {
     }
 }
 
-/// Abre una carpeta en el Explorador de Windows.
+/// Abre una carpeta en el explorador de archivos del sistema (Explorador, Finder…).
 #[tauri::command]
 pub fn open_folder(path: String) -> Result<(), String> {
     if !Path::new(&path).is_dir() {
         return Err(format!("La carpeta no existe: {path}"));
     }
-    std::process::Command::new("explorer.exe")
+    let program = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(program)
         .arg(&path)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("No pude abrir el Explorador: {e}"))
+        .map_err(|e| format!("No pude abrir la carpeta: {e}"))
 }

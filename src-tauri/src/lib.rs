@@ -37,6 +37,8 @@ pub fn run() {
         hooks::run_client();
         return;
     }
+    #[cfg(not(windows))]
+    agents::adopt_login_shell_path();
     let cwd = std::env::current_dir()
         .ok()
         .map(|p| p.to_string_lossy().into_owned());
@@ -59,6 +61,8 @@ pub fn run() {
             }
         }));
     }
+    #[cfg(not(windows))]
+    let builder = builder.plugin(tauri_plugin_notification::init());
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(pty::Sessions::default())

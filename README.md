@@ -4,12 +4,12 @@ Un panel de control para trabajar con varios agentes de código a la vez. En lug
 
 - **Pestañas y grupos:** organizá las sesiones en grupos con nombre y color, como los grupos de pestañas de un navegador.
 - **Vista en columnas:** poné varias sesiones lado a lado y repartí el espacio arrastrando.
-- **Avisos:** indicador en la pestaña, parpadeo en la barra de tareas y notificación de Windows cuando un agente termina, pide permiso o hace una pregunta. Con Claude Code usa sus hooks para saber exactamente qué pasó; con el resto, una heurística sobre la salida de la terminal.
+- **Avisos:** indicador en la pestaña, parpadeo en la barra de tareas y notificación del sistema cuando un agente termina, pide permiso o hace una pregunta. Con Claude Code usa sus hooks para saber exactamente qué pasó; con el resto, una heurística sobre la salida de la terminal.
 - **Sesiones persistentes:** al reabrir la app las pestañas siguen ahí y retoman la conversación anterior.
-- **Arrastrar archivos:** soltá un archivo del Explorador sobre una sesión para pegar su ruta en el prompt.
-- **Cualquier CLI:** Claude Code, Codex, Gemini, Antigravity, PowerShell o un comando propio.
+- **Arrastrar archivos:** soltá un archivo del Explorador o de Finder sobre una sesión para pegar su ruta en el prompt.
+- **Cualquier CLI:** Claude Code, Codex, Gemini, Antigravity, una terminal común o un comando propio.
 
-Hecha con Tauri 2 (Rust) y xterm.js. Por ahora solo Windows.
+Hecha con Tauri 2 (Rust) y xterm.js. Funciona en Windows y macOS.
 
 ## Desarrollo
 
@@ -20,10 +20,22 @@ npm install
 npm run tauri dev
 ```
 
-## Instalador
+## Instaladores
+
+En la máquina propia:
 
 ```sh
 npm run tauri build
 ```
 
-El instalador queda en `src-tauri/target/release/bundle/nsis/`.
+En Windows el instalador queda en `src-tauri/target/release/bundle/nsis/`; en macOS, el `.dmg` queda en `src-tauri/target/release/bundle/dmg/`.
+
+Sin una Mac, el `.dmg` se genera con GitHub Actions: pestaña **Actions → Build → Run workflow**, y al terminar se descarga desde los *artifacts* de la corrida (también arma el instalador de Windows). Si se sube un tag `v*` (por ejemplo `v0.1.0`), los instaladores se publican además en un Release.
+
+### Abrir la app en macOS
+
+El `.dmg` no está firmado con una cuenta de Apple Developer, así que macOS lo bloquea la primera vez. Después de copiar AgentDeck a Aplicaciones, ejecutar una vez:
+
+```sh
+xattr -cr /Applications/AgentDeck.app
+```
