@@ -911,6 +911,25 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; }
 }
 .files-error[hidden] { display: none; }
 
+/* ───────── Zoom ───────── */
+
+.zoom-badge {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  translate: -50% 0;
+  z-index: 100;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+  box-shadow: 0 6px 20px var(--shadow);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.zoom-badge[hidden] { display: none; }
+
 /* ───────── Modo mini (ventana chica, siempre encima) ───────── */
 /* Solo la sesión que necesita atención, con una barra que también sirve para mover la ventana. */
 

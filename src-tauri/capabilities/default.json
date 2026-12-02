@@ -17,6 +17,7 @@
     "core:window:allow-unmaximize",
     "core:window:allow-set-decorations",
     "core:window:allow-set-shadow",
-    "core:window:allow-start-dragging"
+    "core:window:allow-start-dragging",
+    "core:window:deny-internal-toggle-maximize"
   ]
 }

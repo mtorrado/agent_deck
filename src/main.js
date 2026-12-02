@@ -60,6 +60,7 @@ const LIGHT_TERM = {
 const TERM_THEMES = { dark: DARK_TERM, light: LIGHT_TERM };
 const IS_WINDOWS = navigator.userAgent.includes("Windows");
 const TERM_FONT = '"JetBrains Mono", "Cascadia Mono", Consolas, "Courier New", monospace';
+const TERM_FONT_SIZE = 13; // al 100% de zoom
 
 function h(tag, props = {}, ...children) {
   const el = Object.assign(document.createElement(tag), props);
@@ -699,7 +700,11 @@ function dragDivider(e, k, el) {
   el.addEventListener("pointercancel", end);
 }
 
+/** true mientras la ventana está cambiando de modo: no se ajustan las terminales. */
+let holdFit = false;
+
 function fitVisible() {
+  if (holdFit) return;
   for (const id of view) {
     const s = sessions.get(id);
     if (!s?.term || !s.pane.clientWidth || !s.pane.clientHeight) continue;
@@ -1352,7 +1357,7 @@ function startSession(s, resume) {
 
   const term = new Terminal({
     fontFamily: TERM_FONT,
-    fontSize: 13,
+    fontSize: termFontSize(),
     cursorBlink: true,
     scrollback: 10000,
     allowProposedApi: true,
@@ -1983,6 +1988,16 @@ document.addEventListener("keydown", (e) => {
     hideMenu();
     return;
   }
+  if (isZoomMod(e) && !e.altKey) {
+    const step = { "+": 1, "=": 1, "-": -1, "0": 0 }[e.key];
+    if (step !== undefined) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (step) stepZoom(step);
+      else setZoom(1);
+      return;
+    }
+  }
   if (dialog.open) return;
   const key = e.key.toLowerCase();
   if (e.ctrlKey && e.key === "Tab") {
@@ -2005,6 +2020,63 @@ document.addEventListener("keydown", (e) => {
     startRename(activeId);
   }
 }, true);
+
+// ───────────────────────── Zoom ─────────────────────────
+// Con los atajos de un navegador: Ctrl + rueda, Ctrl + "+" / "-" y Ctrl+0 (⌘ en macOS).
+// Cambia solo la letra de las terminales; la ventana completa y el modo mini recuerdan
+// cada uno su nivel.
+
+const ZOOM_LEVELS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+const IS_MAC = navigator.userAgent.includes("Mac");
+const isZoomMod = (e) => (IS_MAC ? e.metaKey : e.ctrlKey);
+const zoomBadge = h("div", { className: "zoom-badge", hidden: true });
+zoomBadge.setAttribute("role", "status");
+document.body.append(zoomBadge);
+let zoomBadgeTimer = 0;
+let zoom = 1;
+
+const zoomKey = () => (mini ? "miniZoom" : "zoom");
+const savedZoom = () => {
+  const value = Number(store.get(zoomKey(), "1"));
+  return ZOOM_LEVELS.includes(value) ? value : 1;
+};
+
+const termFontSize = () => TERM_FONT_SIZE * zoom;
+
+function applyZoom(value) {
+  zoom = value;
+  for (const s of sessions.values()) if (s.term) s.term.options.fontSize = termFontSize();
+  // Las que no están en pantalla se ajustan cuando se muestran.
+  requestAnimationFrame(fitVisible);
+}
+
+/** Cambio pedido por el usuario: se aplica, se guarda y se muestra el porcentaje. */
+function setZoom(value) {
+  applyZoom(value);
+  store.set(zoomKey(), String(value));
+  zoomBadge.textContent = `${Math.round(value * 100)}%`;
+  zoomBadge.hidden = false;
+  clearTimeout(zoomBadgeTimer);
+  zoomBadgeTimer = setTimeout(() => { zoomBadge.hidden = true; }, 1200);
+}
+
+function stepZoom(direction) {
+  const i = ZOOM_LEVELS.indexOf(zoom) + direction;
+  setZoom(ZOOM_LEVELS[Math.min(ZOOM_LEVELS.length - 1, Math.max(0, i))]);
+}
+
+/** Recorrido acumulado de la rueda: un touchpad manda muchos movimientos chiquitos. */
+let wheelTravel = 0;
+window.addEventListener("wheel", (e) => {
+  if (!isZoomMod(e)) return;
+  // Que la terminal no haga scroll al mismo tiempo.
+  e.preventDefault();
+  e.stopPropagation();
+  wheelTravel += e.deltaY;
+  if (Math.abs(wheelTravel) < 50) return;
+  stepZoom(wheelTravel < 0 ? 1 : -1);
+  wheelTravel = 0;
+}, { capture: true, passive: false });
 
 // ───────────────────── Modo mini ─────────────────────
 // Picture-in-picture: la ventana se achica, queda siempre encima y muestra una sola
@@ -2113,6 +2185,7 @@ async function enterMini(preferId) {
   weights.splice(0, weights.length, 1);
   document.documentElement.classList.add("mini");
   miniBar.hidden = false;
+  applyZoom(savedZoom());
 
   if (maximized) await appWindow.unmaximize();
   await appWindow.setDecorations(false);
@@ -2122,8 +2195,9 @@ async function enterMini(preferId) {
   const scale = await appWindow.scaleFactor();
   let saved = null;
   try { saved = JSON.parse(store.get("miniBounds", "null")); } catch { /* sin guardar */ }
-  const w = saved?.w ?? Math.round(560 * scale);
-  const hgt = saved?.h ?? Math.round(340 * scale);
+  // El tamaño se guarda en píxeles lógicos, para que no cambie entre monitores con otra escala.
+  const w = Math.round((saved?.width ?? 560) * scale);
+  const hgt = Math.round((saved?.height ?? 340) * scale);
   await appWindow.setSize(new PhysicalSize(w, hgt));
   const area = await workArea().catch(() => null);
   if (area) {
@@ -2144,17 +2218,24 @@ async function exitMini() {
   const shown = activeId;
   // El tamaño y lugar que le diste a la ventana mini se recuerdan para la próxima.
   try {
-    const [pos, size] = await Promise.all([appWindow.outerPosition(), appWindow.innerSize()]);
-    store.set("miniBounds", JSON.stringify({ x: pos.x, y: pos.y, w: size.width, h: size.height }));
+    const [pos, size, scale] = await Promise.all([
+      appWindow.outerPosition(), appWindow.innerSize(), appWindow.scaleFactor(),
+    ]);
+    const { width, height } = size.toLogical(scale);
+    store.set("miniBounds", JSON.stringify({ x: pos.x, y: pos.y, width, height }));
   } catch { /* no se guarda */ }
   mini = null;
   document.documentElement.classList.remove("mini");
   miniBar.hidden = true;
+  applyZoom(savedZoom());
 
   await appWindow.setAlwaysOnTop(false);
   await appWindow.setDecorations(true);
   await appWindow.setMinSize(new LogicalSize(760, 480));
   const { position, size, maximized } = state.bounds;
+  // Primero la posición: si el modo mini quedó en un monitor con otra escala, Windows
+  // reescala la ventana al cambiar de monitor y pisaría el tamaño.
+  await appWindow.setPosition(new PhysicalPosition(position.x, position.y));
   await appWindow.setSize(new PhysicalSize(size.width, size.height));
   await appWindow.setPosition(new PhysicalPosition(position.x, position.y));
   if (maximized) await appWindow.maximize();
@@ -2178,15 +2259,34 @@ async function exitMini() {
   }
 }
 
+/** Espera a que la ventana deje de cambiar de tamaño (como mucho, un par de segundos). */
+async function windowSettled() {
+  let last = "";
+  let stable = 0;
+  for (let i = 0; i < 40 && stable < 5; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    const now = `${innerWidth}x${innerHeight}@${devicePixelRatio}`;
+    stable = now === last ? stable + 1 : 0;
+    last = now;
+  }
+}
+
 let miniBusy = false;
 async function toggleMini(preferId) {
   if (miniBusy) return;
   miniBusy = true;
+  // Cambiar de modo redimensiona la ventana varias veces seguidas. Si cada tamaño
+  // intermedio llega al proceso, algunos CLIs se quedan dibujando con uno viejo
+  // (angosto) hasta el próximo resize: se les avisa una sola vez, al final.
+  holdFit = true;
   try {
     await (mini ? exitMini() : enterMini(typeof preferId === "string" ? preferId : undefined));
   } catch (err) {
     console.error("modo mini:", err);
   } finally {
+    await windowSettled();
+    holdFit = false;
+    fitVisible();
     miniBusy = false;
   }
 }
@@ -2322,6 +2422,7 @@ for (const btn of document.querySelectorAll("[data-theme-opt]")) {
   btn.addEventListener("click", () => setThemeMode(btn.dataset.themeOpt));
 }
 setThemeMode(store.get("theme", "system"));
+applyZoom(savedZoom());
 renderNotifyToggle();
 setFilesOpen(filesOpen);
 
