@@ -146,6 +146,21 @@
       </form>
     </dialog>
 
+    <dialog id="update-dialog" class="link-dialog update-dialog">
+      <form id="update-form" method="dialog">
+        <h2>Hay una versión nueva de Claude Code</h2>
+        <p id="update-text" class="link-lead"></p>
+        <p class="link-lead">Se va a abrir una pestaña que corre <code>claude update</code>, así ves cómo avanza.</p>
+        <p id="update-warn" class="update-warn" hidden></p>
+        <div class="actions">
+          <button type="button" id="update-skip" class="btn">Omitir esta versión</button>
+          <span class="actions-spacer"></span>
+          <button type="button" id="update-later" class="btn">Ahora no</button>
+          <button type="submit" class="btn primary">Actualizar</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="link-dialog" class="link-dialog">
       <form id="link-form" method="dialog">
         <h2>Abrir enlace</h2>

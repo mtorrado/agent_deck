@@ -1,4 +1,5 @@
 mod agents;
+mod claude;
 mod files;
 mod hooks;
 mod notify;
@@ -68,15 +69,28 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(pty::Sessions::default())
         .manage(LaunchDir(Mutex::new(launch_dir_arg)))
+        .manage(claude::ClaudeVersion::default())
         .setup(|app| {
             notify::register(app.handle());
             app.manage(hooks::start(app.handle()));
             shell::register_context_menu();
             pty::spawn_monitor(app.handle().clone());
+            // La versión de Claude Code decide qué hooks se registran: se averigua ya,
+            // para no demorar la primera sesión.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let version = claude::installed();
+                let state = handle.state::<claude::ClaudeVersion>();
+                let mut known = state.0.lock().unwrap();
+                if known.is_none() {
+                    *known = version;
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             agents::list_agents,
+            claude::claude_versions,
             pty::create_session,
             pty::write_session,
             pty::resize_session,

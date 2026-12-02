@@ -147,7 +147,7 @@ let restoring = false;
 
 function saveState() {
   if (restoring) return;
-  const tabs = (ids) => ids.map((id) => {
+  const tabs = (ids) => ids.filter((id) => !sessions.get(id).ephemeral).map((id) => {
     const { name, agent, cwd, command, args, resumeId, modelChoice } = sessions.get(id);
     return { name, agent, cwd, command, args, resumeId, modelChoice };
   });
@@ -1679,6 +1679,60 @@ async function chooseModel(s, alias) {
   term.focus();
 }
 
+/* ───────── Actualización de Claude Code ───────── */
+// Al arrancar se compara la versión instalada con la última publicada. Si hay una
+// nueva, se pide permiso y se actualiza con `claude update` en una pestaña propia.
+
+const updateDialog = $("#update-dialog");
+let updateOffer = null; // { installed, latest }
+/** Pestaña que está corriendo `claude update`, para releer la versión cuando termine. */
+let updateSessionId = null;
+
+const runningClaude = () => [...sessions.values()].filter((s) => s.agent === "claude" && isRunning(s)).length;
+
+async function checkClaudeUpdate() {
+  if (!agents.find((a) => a.id === "claude")?.available) return;
+  const info = await invoke("claude_versions", { refresh: false }).catch(() => null);
+  if (!info?.updateAvailable || store.get("claudeUpdateSkip", "") === info.latest) return;
+  // No interrumpir otro diálogo (p. ej. el de nueva sesión al abrir desde una carpeta).
+  if (document.querySelector("dialog[open]")) return;
+  updateOffer = info;
+  $("#update-text").textContent = `Tenés la ${info.installed} y ya salió la ${info.latest}.`;
+  const open = runningClaude();
+  const warn = $("#update-warn");
+  // En Windows un ejecutable en uso no se puede reemplazar.
+  warn.hidden = !(IS_WINDOWS && open);
+  warn.textContent = open === 1
+    ? "Tenés una sesión de Claude abierta. Conviene cerrarla antes: en Windows la actualización puede fallar si Claude está corriendo."
+    : `Tenés ${open} sesiones de Claude abiertas. Conviene cerrarlas antes: en Windows la actualización puede fallar si Claude está corriendo.`;
+  if (!updateDialog.open) updateDialog.showModal();
+  updateDialog.querySelector("button[type=submit]").focus();
+}
+
+$("#update-form").addEventListener("submit", () => {
+  const s = addSession({ agent: "custom", command: "claude update", cwd: homeDir, name: "Actualizar Claude Code" });
+  // Es de un solo uso: no se guarda para la próxima vez que se abra la app.
+  s.ephemeral = true;
+  saveState();
+  updateSessionId = s.id;
+});
+$("#update-later").addEventListener("click", () => updateDialog.close());
+$("#update-skip").addEventListener("click", () => {
+  if (updateOffer) store.set("claudeUpdateSkip", updateOffer.latest);
+  updateDialog.close();
+});
+
+/** Terminó `claude update`: releer la versión para elegir bien los hooks de las próximas sesiones. */
+async function afterClaudeUpdate(s) {
+  updateSessionId = null;
+  const info = await invoke("claude_versions", { refresh: true }).catch(() => null);
+  if (!info?.installed || !s.term) return;
+  const msg = info.updateAvailable
+    ? `Claude Code sigue en la ${info.installed}: la actualización no se completó.`
+    : `Claude Code quedó en la ${info.installed}. Las sesiones nuevas ya usan esta versión.`;
+  s.term.writeln(`\r\n\x1b[${info.updateAvailable ? 33 : 32}m${msg}\x1b[0m`);
+}
+
 /* ───────── Enlaces de la terminal ───────── */
 
 const linkDialog = $("#link-dialog");
@@ -1907,6 +1961,7 @@ listen("session-exit", ({ payload }) => {
   s.attention = false;
   s.term.writeln(`\r\n\x1b[90m[proceso finalizado${payload.code ? ` · código ${payload.code}` : ""}]\x1b[0m`);
   renderTab(s);
+  if (s.id === updateSessionId) afterClaudeUpdate(s);
 });
 
 window.addEventListener("focus", () => {
@@ -2260,6 +2315,7 @@ async function init() {
   if (dir) openDialog(undefined, dir);
   // Mismo pedido, pero llegado a una instancia que ya estaba abierta.
   listen("open-request", ({ payload }) => openDialog(undefined, payload));
+  checkClaudeUpdate();
 }
 
 for (const btn of document.querySelectorAll("[data-theme-opt]")) {

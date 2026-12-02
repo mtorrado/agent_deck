@@ -8,7 +8,7 @@
 //!    cuando el programa hizo sonar la campana / mandó una notificación OSC.
 //!  - La salida que llega justo después de una tecla se considera eco y no cuenta.
 
-use crate::{agents, hooks, scanner::Scanner};
+use crate::{agents, claude::ClaudeVersion, hooks, scanner::Scanner};
 use base64::Engine;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
@@ -90,6 +90,7 @@ pub fn create_session(
     app: AppHandle,
     sessions: State<'_, Sessions>,
     hook_server: State<'_, hooks::HookServer>,
+    claude_version: State<'_, ClaudeVersion>,
     id: String,
     agent: String,
     command: Option<String>,
@@ -105,7 +106,9 @@ pub fn create_session(
 
     // Claude Code: registrar los hooks que avisan cuándo terminó o necesita algo.
     if agent == "claude" && !argv.iter().any(|a| a == "--settings") {
-        if let Some(path) = &hook_server.settings_path {
+        // Los eventos nuevos solo van a versiones que los conocen.
+        let version = claude_version.get_or_detect();
+        if let Some(path) = hook_server.settings_for(version.as_deref()) {
             argv.push("--settings".into());
             argv.push(path.to_string_lossy().into_owned());
         }

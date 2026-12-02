@@ -38,9 +38,10 @@ const EVENTS: &[&str] = &[
     "Notification",
     "Stop",
     "StopFailure",
-    // Cambio de modelo (con /model o desde el combo): trae `to_model`.
-    "PostModelSwitch",
 ];
+/// Cambio de modelo (con /model o desde el combo): trae `to_model`. Solo se registra
+/// en versiones de Claude Code que lo conocen (ver `claude::supports_model_switch_hook`).
+const MODEL_SWITCH_EVENT: &str = "PostModelSwitch";
 const MAX_PAYLOAD: u64 = 1 << 20;
 /// Cuánto del final del transcript se lee para encontrar la última respuesta.
 const TRANSCRIPT_TAIL: u64 = 512 * 1024;
@@ -51,6 +52,16 @@ pub struct HookServer {
     pub token: String,
     /// Archivo de settings con los hooks, para `claude --settings`.
     pub settings_path: Option<PathBuf>,
+    /// El mismo, más el hook de cambio de modelo, para versiones que lo conocen.
+    pub settings_path_model_switch: Option<PathBuf>,
+}
+
+impl HookServer {
+    /// Settings para la versión de Claude Code que se va a lanzar (None: no se sabe).
+    pub fn settings_for(&self, version: Option<&str>) -> Option<&PathBuf> {
+        let modern = version.is_some_and(crate::claude::supports_model_switch_hook);
+        if modern { self.settings_path_model_switch.as_ref() } else { None }.or(self.settings_path.as_ref())
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -95,7 +106,7 @@ pub fn run_client() {
 pub fn start(app: &AppHandle) -> HookServer {
     let token = random_token();
     let Ok(listener) = TcpListener::bind(("127.0.0.1", 0)) else {
-        return HookServer { port: 0, token, settings_path: None };
+        return HookServer { port: 0, token, settings_path: None, settings_path_model_switch: None };
     };
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
 
@@ -115,7 +126,12 @@ pub fn start(app: &AppHandle) -> HookServer {
         }
     });
 
-    HookServer { port, token, settings_path: write_settings(app) }
+    HookServer {
+        port,
+        token,
+        settings_path: write_settings(app, "claude-hooks", false),
+        settings_path_model_switch: write_settings(app, "claude-hooks-model", true),
+    }
 }
 
 fn parse_event(text: &str, expected_token: &str) -> Option<HookEvent> {
@@ -169,24 +185,28 @@ fn last_model(path: &Path) -> Option<String> {
 }
 
 /// Escribe el JSON de settings que registra este ejecutable como hook.
-fn write_settings(app: &AppHandle) -> Option<PathBuf> {
+fn write_settings(app: &AppHandle, base: &str, model_switch: bool) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     // Los builds de desarrollo usan su propio archivo para no pisar el de la app instalada.
-    let name = if cfg!(debug_assertions) { "claude-hooks-dev.json" } else { "claude-hooks.json" };
+    let name = if cfg!(debug_assertions) { format!("{base}-dev.json") } else { format!("{base}.json") };
     let path = app.path().app_local_data_dir().ok()?.join(name);
     std::fs::create_dir_all(path.parent()?).ok()?;
-    std::fs::write(&path, settings_json(&exe.to_string_lossy())).ok()?;
+    std::fs::write(&path, settings_json(&exe.to_string_lossy(), model_switch)).ok()?;
     Some(path)
 }
 
-fn settings_json(exe: &str) -> String {
+fn settings_json(exe: &str, model_switch: bool) -> String {
     // Forma "exec" (con `args`): Claude Code lanza el ejecutable directo, sin shell,
     // así no depende de Git Bash ni de cómo se escapen las comillas de la ruta.
     let entry = json!([{
         "hooks": [{ "type": "command", "command": exe, "args": [HOOK_FLAG], "timeout": 5 }]
     }]);
     let hooks: serde_json::Map<String, Value> =
-        EVENTS.iter().map(|e| (e.to_string(), entry.clone())).collect();
+        EVENTS
+            .iter()
+            .chain(model_switch.then_some(&MODEL_SWITCH_EVENT))
+            .map(|e| (e.to_string(), entry.clone()))
+            .collect();
     json!({ "hooks": hooks }).to_string()
 }
 
@@ -202,13 +222,32 @@ mod tests {
 
     #[test]
     fn settings_register_every_event_with_this_exe() {
-        let v: Value = serde_json::from_str(&settings_json(r"C:\Program Files\AgentDeck\agent-deck.exe")).unwrap();
-        for event in EVENTS {
-            let hook = &v["hooks"][event][0]["hooks"][0];
-            assert_eq!(hook["type"], "command");
-            assert_eq!(hook["command"], r"C:\Program Files\AgentDeck\agent-deck.exe");
-            assert_eq!(hook["args"][0], "--hook");
+        let exe = r"C:\Program Files\AgentDeck\agent-deck.exe";
+        for model_switch in [false, true] {
+            let v: Value = serde_json::from_str(&settings_json(exe, model_switch)).unwrap();
+            for event in EVENTS {
+                let hook = &v["hooks"][event][0]["hooks"][0];
+                assert_eq!(hook["type"], "command");
+                assert_eq!(hook["command"], exe);
+                assert_eq!(hook["args"][0], "--hook");
+            }
+            // El evento nuevo solo va en el archivo para versiones que lo conocen.
+            assert_eq!(v["hooks"].get(MODEL_SWITCH_EVENT).is_some(), model_switch);
         }
+    }
+
+    #[test]
+    fn picks_settings_by_claude_version() {
+        let server = HookServer {
+            port: 1,
+            token: String::new(),
+            settings_path: Some(PathBuf::from("viejo.json")),
+            settings_path_model_switch: Some(PathBuf::from("nuevo.json")),
+        };
+        let pick = |v| server.settings_for(v).unwrap().to_string_lossy().into_owned();
+        assert_eq!(pick(Some("2.1.334")), "nuevo.json");
+        assert_eq!(pick(Some("2.1.200")), "viejo.json");
+        assert_eq!(pick(None), "viejo.json");
     }
 
     #[test]
