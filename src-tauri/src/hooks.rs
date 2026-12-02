@@ -16,9 +16,10 @@ use serde_json::{json, Value};
 use std::{
     collections::hash_map::RandomState,
     hash::{BuildHasher, Hasher},
-    io::{Read, Write},
+    fs::File,
+    io::{Read, Seek, SeekFrom, Write},
     net::{SocketAddr, TcpListener, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     thread,
     time::Duration,
 };
@@ -37,8 +38,12 @@ const EVENTS: &[&str] = &[
     "Notification",
     "Stop",
     "StopFailure",
+    // Cambio de modelo (con /model o desde el combo): trae `to_model`.
+    "PostModelSwitch",
 ];
 const MAX_PAYLOAD: u64 = 1 << 20;
+/// Cuánto del final del transcript se lee para encontrar la última respuesta.
+const TRANSCRIPT_TAIL: u64 = 512 * 1024;
 
 /// Datos del receptor de hooks, compartidos con el lanzador de sesiones.
 pub struct HookServer {
@@ -57,6 +62,9 @@ struct HookEvent {
     message: Option<String>,
     /// Herramienta para la que se pide permiso (evento PermissionRequest).
     tool_name: Option<String>,
+    /// Modelo en uso (p. ej. `claude-opus-5-5`): lo trae `SessionStart`, y en `Stop`
+    /// sale de la última respuesta del transcript.
+    model: Option<String>,
 }
 
 /// Modo cliente (`agent-deck.exe --hook`): reenvía el evento a la app y sale.
@@ -123,6 +131,40 @@ fn parse_event(text: &str, expected_token: &str) -> Option<HookEvent> {
         notification_type: field("notification_type"),
         message: field("message"),
         tool_name: field("tool_name"),
+        model: model_of(payload),
+    })
+}
+
+/// Modelo del evento: `to_model` (PostModelSwitch), el campo `model` (texto u objeto
+/// con `id`) o, si no viene, el de la última respuesta registrada en el transcript.
+fn model_of(payload: &Value) -> Option<String> {
+    let direct = match payload.get("to_model").or_else(|| payload.get("model")) {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(obj @ Value::Object(_)) => obj.get("id").and_then(Value::as_str).map(str::to_string),
+        _ => None,
+    };
+    direct.filter(|m| !m.is_empty()).or_else(|| {
+        let path = payload.get("transcript_path")?.as_str()?;
+        last_model(Path::new(path))
+    })
+}
+
+/// Modelo de la última respuesta del agente principal en un transcript (JSONL).
+fn last_model(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(TRANSCRIPT_TAIL))).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    text.lines().rev().filter(|l| l.contains("\"assistant\"")).find_map(|line| {
+        let entry: Value = serde_json::from_str(line).ok()?;
+        if entry.get("type")?.as_str()? != "assistant" || entry.get("isSidechain") == Some(&Value::Bool(true)) {
+            return None;
+        }
+        let model = entry.get("message")?.get("model")?.as_str()?;
+        // "<synthetic>": mensajes que arma el propio CLI (errores, cortes), no un modelo.
+        (!model.is_empty() && !model.starts_with('<')).then(|| model.to_string())
     })
 }
 
@@ -183,5 +225,30 @@ mod tests {
         assert_eq!(event.notification_type.as_deref(), Some("permission_prompt"));
         assert!(parse_event(&text, "otro").is_none());
         assert!(parse_event("no es json", "abc").is_none());
+    }
+
+    #[test]
+    fn model_from_session_start_or_transcript() {
+        let start = json!({ "hook_event_name": "SessionStart", "model": "claude-opus-5-5" });
+        assert_eq!(model_of(&start).as_deref(), Some("claude-opus-5-5"));
+        let switch = json!({ "hook_event_name": "PostModelSwitch", "from_model": "claude-opus-5-5", "to_model": "claude-fable-5-2" });
+        assert_eq!(model_of(&switch).as_deref(), Some("claude-fable-5-2"));
+
+        let path = std::env::temp_dir().join(format!("agentdeck-transcript-{}.jsonl", random_token()));
+        let lines = [
+            json!({ "type": "assistant", "message": { "model": "claude-opus-5-5" } }),
+            json!({ "type": "assistant", "message": { "model": "claude-sonnet-5-5" } }),
+            json!({ "type": "assistant", "isSidechain": true, "message": { "model": "claude-haiku-5-5" } }),
+            json!({ "type": "assistant", "message": { "model": "<synthetic>" } }),
+            json!({ "type": "user", "message": { "content": "hola" } }),
+        ];
+        let body: Vec<String> = lines.iter().map(Value::to_string).collect();
+        std::fs::write(&path, body.join("
+")).unwrap();
+        let stop = json!({ "hook_event_name": "Stop", "transcript_path": path.to_string_lossy() });
+        let found = model_of(&stop);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(found.as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!(model_of(&json!({ "hook_event_name": "Stop" })), None);
     }
 }

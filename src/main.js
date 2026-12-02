@@ -148,8 +148,8 @@ let restoring = false;
 function saveState() {
   if (restoring) return;
   const tabs = (ids) => ids.map((id) => {
-    const { name, agent, cwd, command, args, resumeId } = sessions.get(id);
-    return { name, agent, cwd, command, args, resumeId };
+    const { name, agent, cwd, command, args, resumeId, modelChoice } = sessions.get(id);
+    return { name, agent, cwd, command, args, resumeId, modelChoice };
   });
   store.set("sessions", JSON.stringify({
     version: 2,
@@ -479,6 +479,7 @@ function renderTab(s) {
   // En vista dividida, la otra sesión visible también se marca.
   tab.classList.toggle("shown", s.id !== activeId && visibleIds().includes(s.id));
   if (s.pane) s.pane.querySelector(".pane-name").textContent = s.name;
+  renderModel(s);
   tab.classList.toggle("attention", s.attention);
   // Pedidos de permiso y preguntas bloquean al agente: se destacan más.
   tab.classList.toggle("urgent", s.attention && ["permission", "input", "error"].includes(s.wait));
@@ -554,13 +555,14 @@ menu.setAttribute("role", "menu");
 document.body.append(menu);
 
 /**
- * Ítems admitidos: { label, hint?, color?, danger?, action }, { header },
+ * Ítems admitidos: { label, hint?, color?, danger?, disabled?, action }, { header }, { note },
  * { separator } y { swatches: [colores], current, action(color) }. Los null se ignoran.
  */
 function showMenu(x, y, items) {
   menu.replaceChildren(...items.filter(Boolean).map((it) => {
     if (it.separator) return h("div", { className: "menu-sep" });
     if (it.header) return h("div", { className: "menu-header", textContent: it.header });
+    if (it.note) return h("div", { className: "menu-note", textContent: it.note });
     if (it.swatches) {
       const row = h("div", { className: "menu-swatches" });
       for (const color of it.swatches) {
@@ -580,6 +582,7 @@ function showMenu(x, y, items) {
       it.hint ? h("kbd", { textContent: it.hint }) : null,
     );
     item.classList.toggle("danger", !!it.danger);
+    item.disabled = !!it.disabled;
     item.setAttribute("role", "menuitem");
     item.addEventListener("click", () => { hideMenu(); it.action(); });
     return item;
@@ -1238,6 +1241,8 @@ function addSession(def, { start = true, group = root } = {}) {
     title: "", status: "saved", attention: false, renaming: false, code: null,
     // hooked: llegan hooks de Claude Code; wait: por qué espera (ver raiseAttention).
     hooked: false, wait: null, pendingPermission: null,
+    // model: el que informa Claude; modelChoice: alias elegido en el combo (se guarda).
+    model: "", modelChoice: def.modelChoice || "", prompt: emptyPrompt(), modelChips: [],
     term: null, fit: null, pane: null, resumed: false, startedAt: 0,
   };
   s.tabEl = buildTab(s);
@@ -1259,7 +1264,11 @@ function launchArgs(s, resume) {
   const own = s.args;
   // Si el usuario ya eligió cómo retomar, no interferir.
   if (/(^|\s)(-c|-r|--continue|--resume|--session-id|--conversation)(\s|=|$)/.test(own)) return own;
-  if (s.agent === "claude") return `${own} ${resume ? "--resume" : "--session-id"} ${s.resumeId}`.trim();
+  if (s.agent === "claude") {
+    // El modelo elegido en el combo, salvo que los argumentos propios ya fijen uno.
+    const model = s.modelChoice && !/(^|\s)--model(\s|=|$)/.test(own) ? ` --model ${s.modelChoice}` : "";
+    return `${own}${model} ${resume ? "--resume" : "--session-id"} ${s.resumeId}`.trim();
+  }
   if (s.agent === "antigravity" && resume) return `${own} --continue`.trim();
   return own;
 }
@@ -1269,6 +1278,7 @@ async function launch(s, resume) {
   s.startedAt = Date.now();
   s.status = "working";
   s.code = null;
+  s.prompt = emptyPrompt();
   renderTab(s);
   try {
     await invoke("create_session", {
@@ -1316,7 +1326,7 @@ function startSession(s, resume) {
   miniBtn.setAttribute("aria-label", "Modo mini con esta sesión");
   miniBtn.innerHTML = MINI_ICON;
   miniBtn.addEventListener("click", () => toggleMini(id));
-  host.append(h("div", { className: "pane-actions" }, miniBtn, folderBtn));
+  host.append(h("div", { className: "pane-actions" }, modelChipEl(s, "model-chip"), miniBtn, folderBtn));
   // Con varias columnas los botones viven en el encabezado, para no tapar la terminal.
   const headFolder = h("button", { className: "pane-close pane-head-folder", title: folderBtn.title });
   headFolder.innerHTML = FOLDER_ICON;
@@ -1331,7 +1341,8 @@ function startSession(s, resume) {
     toggleMini(id);
   });
   const head = h("header", { className: "pane-head", title: "Arrastrá para mover esta columna" },
-    logoEl(s.agent), h("span", { className: "pane-name", textContent: s.name }), headMini, headFolder, closeBtn);
+    logoEl(s.agent), h("span", { className: "pane-name", textContent: s.name }),
+    modelChipEl(s, "model-chip in-head"), headMini, headFolder, closeBtn);
   s.pane = h("div", { className: "pane" }, head, host);
   // Un click en cualquier parte del panel lo convierte en la columna enfocada.
   s.pane.addEventListener("pointerdown", () => { if (activeId !== id) select(id); }, true);
@@ -1368,13 +1379,21 @@ function startSession(s, resume) {
   try { fit.fit(); } catch { /* se ajusta al activarse */ }
 
   const send = (data) => invoke("write_session", { id, data }).catch(() => {});
-  term.onData(send);
+  // Lo que tecleás pasa por acá: en Claude se sigue para saber si el prompt está vacío.
+  const input = (data) => {
+    if (s.agent === "claude") {
+      trackPrompt(s, data);
+      renderModel(s);
+    }
+    send(data);
+  };
+  term.onData(input);
   term.onResize(({ cols, rows }) => invoke("resize_session", { id, cols, rows }).catch(() => {}));
   term.attachCustomKeyEventHandler((e) => {
     const key = e.key.toLowerCase();
     // Shift+Enter → salto de línea (ESC + CR), como en la terminal de VS Code.
     if (e.key === "Enter" && e.shiftKey) {
-      if (e.type === "keydown") send("\x1b\r");
+      if (e.type === "keydown") input("\x1b\r");
       return false;
     }
     if (e.type !== "keydown") return true;
@@ -1404,6 +1423,260 @@ function restartSession(id) {
   launch(s, false);
   saveState();
   select(id);
+}
+
+/* ───────── Modelo de Claude: chip junto a los botones del panel ───────── */
+// El chip muestra el modelo que informa Claude (hooks) y permite cambiarlo con
+// `/model`. Eso se escribe en la terminal como si lo tipearas, así que solo se
+// permite cuando el prompt está vacío y no hay ningún diálogo ni menú abierto.
+
+/** Alias que entiende `claude --model` y `/model`; siempre apuntan a la última versión. */
+const CLAUDE_MODELS = [
+  { alias: "opus", label: "Opus" },
+  { alias: "sonnet", label: "Sonnet" },
+  { alias: "haiku", label: "Haiku" },
+  { alias: "fable", label: "Fable" },
+];
+const capitalize = (w) => w.charAt(0).toUpperCase() + w.slice(1);
+
+/**
+ * Última versión conocida de cada alias, para mostrar "Fable 5.2" y no solo "Fable".
+ * Arranca con las vigentes y se actualiza sola cuando Claude informa una más nueva.
+ */
+const modelVersions = { opus: "5.5", sonnet: "5.5", haiku: "5.5", fable: "5.2" };
+try { Object.assign(modelVersions, JSON.parse(store.get("modelVersions", "{}"))); } catch { /* se ignora */ }
+
+const newerVersion = (a, b) => {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  return (x[0] - y[0] || (x[1] ?? 0) - (y[1] ?? 0)) > 0;
+};
+
+/** Registra la versión de un nombre como "Fable 5.2" si es más nueva que la conocida. */
+function learnVersion(name) {
+  const m = name.match(/^([a-z]+) (\d+(?:\.\d+)?)\b/i);
+  const family = m ? m[1].toLowerCase() : "";
+  if (!CLAUDE_MODELS.some((c) => c.alias === family)) return;
+  if (modelVersions[family] && !newerVersion(m[2], modelVersions[family])) return;
+  modelVersions[family] = m[2];
+  store.set("modelVersions", JSON.stringify(modelVersions));
+}
+
+/** "claude-opus-5-5" → "Opus 5.5"; "claude-3-5-haiku-20241022" → "Haiku 3.5"; "fable" → "Fable 5.2". */
+function modelName(id) {
+  const alias = CLAUDE_MODELS.find((m) => m.alias === id);
+  if (alias) return modelVersions[alias.alias] ? `${alias.label} ${modelVersions[alias.alias]}` : alias.label;
+  let m = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?=-\d{8}|\[|$)/i);
+  if (m) return `${capitalize(m[1])} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
+  m = id.match(/^claude-(\d+)(?:-(\d))?-([a-z]+)/i);
+  if (m) return `${capitalize(m[3])} ${m[1]}${m[2] ? `.${m[2]}` : ""}`;
+  return id; // Ya es un nombre para mostrar ("Sonnet 5.5"), tal como lo escribe Claude.
+}
+
+/** Alias de la familia de un modelo ("claude-opus-5-5" → "opus"), o "". */
+function modelFamily(id) {
+  const lower = (id || "").toLowerCase();
+  return CLAUDE_MODELS.find((m) => lower.includes(m.alias))?.alias ?? "";
+}
+
+/**
+ * Estado del prompt de Claude, deducido de lo que tecleás. Se equivoca siempre
+ * para el lado seguro: ante la duda, el prompt "tiene algo".
+ *  - chars: caracteres escritos desde que quedó vacío.
+ *  - text: esos caracteres, mientras el cursor no se haya movido (moved).
+ *  - unsure: puede haber texto que no vimos escribir (historial, pegado, atajos).
+ *  - menu: se ejecutó un comando "/" que puede haber abierto un menú.
+ */
+const emptyPrompt = () => ({ chars: 0, text: "", moved: false, unsure: false, menu: false, escAt: 0 });
+
+function trackPrompt(s, data) {
+  const p = s.prompt;
+  // Pegado (bracketed paste): llega entero y no se sigue carácter a carácter.
+  if (data.startsWith("\x1b[200~")) {
+    p.chars++;
+    p.unsure = true;
+    return;
+  }
+  for (let i = 0; i < data.length; i++) {
+    const c = data[i];
+    if (c === "\x1b") {
+      const seq = data.slice(i).match(/^\x1b(?:\[[0-9;<?]*[ -/]*[@-~]|O.|[\s\S])?/)[0];
+      i += seq.length - 1;
+      if (seq === "\x1b") {
+        // Esc cierra un menú; dos seguidos borran el prompt o abren el de "rewind".
+        const now = Date.now();
+        if (now - p.escAt < 1000) p.unsure = true;
+        else p.menu = false;
+        p.escAt = now;
+      } else if (seq === "\x1b\r") {
+        p.chars++; // Shift+Enter: salto de línea.
+        p.moved = true;
+      } else if (/^\x1b[[O][0-9;]*[AB]$/.test(seq)) {
+        p.unsure = true; // ↑↓: pueden traer un mensaje del historial.
+      } else if (/^\x1b(?:[[O][0-9;]*[CDHF]|\[[0-9;]*~|[^[O])$/.test(seq)) {
+        p.moved = true; // Cursor, Inicio/Fin, Supr y atajos con Alt.
+      }
+      // El resto (foco, mouse) no toca el prompt.
+      continue;
+    }
+    if (c === "\x03") {
+      // Ctrl+C borra el prompt o cierra el menú (trabajando, en cambio, interrumpe).
+      if (s.status !== "working") Object.assign(p, emptyPrompt());
+    } else if (c === "\r") {
+      // Un comando "/" se ejecuta sin pasar por UserPromptSubmit: el prompt queda
+      // vacío, pero si no llevaba argumentos puede haber abierto un menú.
+      if (p.chars && !p.moved && !p.unsure && p.text.startsWith("/")) {
+        const hasArgs = /\s\S/.test(p.text);
+        Object.assign(p, emptyPrompt(), { menu: !hasArgs });
+      }
+      // Un mensaje común se confirma con el hook UserPromptSubmit.
+    } else if (c === "\x7f" || c === "\b") {
+      if (!p.moved && p.chars) {
+        p.chars--;
+        p.text = p.text.slice(0, -1);
+      }
+    } else if (c === "\x12") {
+      p.unsure = true; // Ctrl+R: búsqueda en el historial.
+    } else if (c < " ") {
+      p.moved = true; // Tab, Ctrl+U, Ctrl+W…: cambian el texto de formas que no seguimos.
+      if (c === "\t" && p.chars) p.unsure = true;
+    } else {
+      p.chars++;
+      if (!p.moved) p.text += c;
+    }
+  }
+}
+
+/** Por qué no se puede cambiar el modelo ahora mismo, o null si se puede. */
+function modelBlock(s) {
+  if (!isRunning(s)) return null; // Sin proceso: se aplica al lanzar.
+  if (!s.hooked) return "Esperá a que Claude termine de arrancar.";
+  if (s.modelSwitching) return "Cambiando de modelo…";
+  if (s.status === "working") return "Claude está trabajando: esperá a que termine.";
+  if (s.wait === "permission" || s.wait === "input") return "Claude te está preguntando algo: respondé primero.";
+  const p = s.prompt;
+  if (p.chars || p.unsure) return "Tenés texto escrito en el prompt. Mandalo o borralo (Ctrl+C) para cambiar de modelo.";
+  if (p.menu) return "Puede haber un menú abierto en la terminal. Cerralo (Esc) para cambiar de modelo.";
+  return null;
+}
+
+/** Modelo informado por Claude. Si lo cambiaste a mano con /model, el combo lo sigue. */
+function setModel(s, model) {
+  s.model = model;
+  learnVersion(modelName(model));
+  const family = modelFamily(model);
+  if (s.modelChoice && family && family !== s.modelChoice) {
+    s.modelChoice = family;
+    saveState();
+  }
+}
+
+const CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>';
+
+/**
+ * Chip del modelo (solo sesiones de Claude). Hay uno flotante, junto a los botones
+ * de arriba a la derecha, y otro en el encabezado que se usa en vista de columnas.
+ */
+function modelChipEl(s, className) {
+  if (s.agent !== "claude") return null;
+  const chip = h("button", { type: "button", className },
+    h("span", { className: "model-name" }), h("span", { className: "model-chevron", innerHTML: CHEVRON }));
+  chip.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openModelMenu(s, chip);
+  });
+  s.modelChips.push(chip);
+  return chip;
+}
+
+function renderModel(s) {
+  if (!s.modelChips.length) return;
+  const known = s.model || s.modelChoice;
+  const block = modelBlock(s);
+  for (const chip of s.modelChips) {
+    chip.querySelector(".model-name").textContent = known ? modelName(known) : "Modelo";
+    chip.classList.toggle("unknown", !known);
+    chip.classList.toggle("blocked", !!block);
+    chip.title = block ?? (isRunning(s) ? "Cambiar de modelo" : "Modelo para la próxima vez que se lance");
+  }
+}
+
+function openModelMenu(s, chip) {
+  if (!menu.hidden) return hideMenu();
+  const block = modelBlock(s);
+  const current = modelFamily(s.model || s.modelChoice);
+  showMenu(0, 0, [
+    { header: "Modelo" },
+    block ? { note: block } : !isRunning(s) ? { note: "Se aplica la próxima vez que se lance la sesión." } : null,
+    ...CLAUDE_MODELS.map((m) => ({
+      label: modelName(m.alias),
+      hint: m.alias === current ? "✓" : "",
+      disabled: !!block,
+      action: () => chooseModel(s, m.alias),
+    })),
+  ]);
+  // Se despliega hacia abajo, alineado con el borde derecho del chip.
+  const r = chip.getBoundingClientRect();
+  const { width, height } = menu.getBoundingClientRect();
+  const top = Math.min(r.bottom + 4, innerHeight - height - 4);
+  menu.style.left = `${Math.max(4, Math.min(r.right - width, innerWidth - width - 4))}px`;
+  menu.style.top = `${Math.max(4, top)}px`;
+}
+
+/** Respuesta de Claude a `/model`: "Set model to Fable 5.2 and saved…" o "Kept model as Sonnet 5.5". */
+const MODEL_REPLY = /(Set model to|Kept model as) (.+?)(?: and saved as your default.*)?\s*$/;
+
+/** Respuestas a `/model` en la terminal a partir de la línea `from`: [{ kept, name }]. */
+function modelReplies(term, from) {
+  const buf = term.buffer.active;
+  const out = [];
+  for (let i = Math.max(0, from); i < buf.length; i++) {
+    const m = buf.getLine(i)?.translateToString(true).match(MODEL_REPLY);
+    if (m) out.push({ kept: m[1] === "Kept model as", name: m[2].trim() });
+  }
+  return out;
+}
+
+async function chooseModel(s, alias) {
+  if (modelFamily(s.model || s.modelChoice) === alias) return s.term?.focus();
+  // Se revalida: algo pudo cambiar mientras el menú estaba abierto.
+  if (modelBlock(s)) return renderModel(s);
+  if (!isRunning(s)) {
+    s.modelChoice = alias;
+    saveState();
+    return renderModel(s);
+  }
+  const previous = { model: s.model, modelChoice: s.modelChoice };
+  s.modelSwitching = true;
+  renderModel(s);
+  const { term } = s;
+  const from = term.buffer.active.length - term.rows * 2;
+  const before = modelReplies(term, from).length;
+  const write = (data) => invoke("write_session", { id: s.id, data });
+  let reply = null;
+  try {
+    // El Enter va aparte: junto con el texto, la TUI lo tomaría como parte de un pegado.
+    await write(`/model ${alias}`);
+    await new Promise((r) => setTimeout(r, 120));
+    await write("\r");
+    // Manda lo que conteste Claude: puede no cambiarlo (sin créditos, sin acceso…).
+    for (let t = 0; t < 30 && !reply && isRunning(s); t++) {
+      await new Promise((r) => setTimeout(r, 200));
+      const replies = modelReplies(term, from);
+      if (replies.length > before) reply = replies.at(-1);
+    }
+  } catch { /* la sesión terminó en el medio */ }
+  s.modelSwitching = false;
+  if (reply && !reply.kept) {
+    s.model = reply.name;
+    s.modelChoice = alias;
+    learnVersion(reply.name);
+  } else {
+    Object.assign(s, previous);
+    if (reply) s.model = reply.name; // "Kept model as …": sigue con el que tenía.
+  }
+  saveState();
+  renderModel(s);
+  term.focus();
 }
 
 /* ───────── Enlaces de la terminal ───────── */
@@ -1560,8 +1833,10 @@ listen("agent-hook", ({ payload }) => {
   const s = sessions.get(payload.id);
   if (!s || !isRunning(s)) return;
   s.hooked = true;
+  if (payload.model) setModel(s, payload.model);
   switch (payload.event) {
     case "UserPromptSubmit":
+      s.prompt = emptyPrompt();
       s.status = "working";
       s.attention = false;
       s.wait = null;
@@ -1593,6 +1868,11 @@ listen("agent-hook", ({ payload }) => {
       // El resto (login, cuotas, plugins…) no requiere que hagas nada en la sesión.
       break;
     }
+    case "PostModelSwitch":
+      // Si había un menú abierto, era el selector de /model y ya se cerró: lo que se
+      // tecleó ahí (flechas, búsqueda) no fue al prompt, que quedó vacío.
+      if (s.prompt.menu) s.prompt = emptyPrompt();
+      break;
     default: // SessionStart y otros: solo confirman que los hooks están activos.
   }
   renderTab(s);
@@ -1741,6 +2021,10 @@ function renderMiniBar(s, queue) {
   }
   $("#mini-status").textContent = status;
   $("#mini-status").title = status;
+  // Modelo de Claude, solo informativo: en modo mini no se cambia.
+  const model = s?.agent === "claude" ? s.model || s.modelChoice : "";
+  $("#mini-model").hidden = !model;
+  $("#mini-model").textContent = model ? `· ${modelName(model)}` : "";
   const others = queue.filter((o) => o !== s);
   miniNext.hidden = others.length === 0;
   miniNext.textContent = `+${others.length} esperando`;
