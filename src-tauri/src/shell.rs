@@ -122,6 +122,16 @@ pub fn open_path(path: String) -> Result<(), String> {
     open_with_system(&path)
 }
 
+/// Abre una URL http(s) o mailto en el navegador / cliente predeterminado.
+#[tauri::command]
+pub fn open_url(url: String) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")) {
+        return Err(format!("Solo se abren enlaces web: {url}"));
+    }
+    open_with_system(&url)
+}
+
 fn open_with_system(path: &str) -> Result<(), String> {
     let program = if cfg!(windows) {
         "explorer.exe"

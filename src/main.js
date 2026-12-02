@@ -1348,6 +1348,9 @@ function startSession(s, resume) {
     // ConPTY moderno (Windows 11): xterm delega el reflow de líneas en él.
     ...(IS_WINDOWS ? { windowsPty: { backend: "conpty", buildNumber: 22000 } } : {}),
     theme: TERM_THEMES[resolvedTheme],
+    // Hipervínculos OSC 8: por defecto xterm usa confirm() + window.open(), que
+    // en Tauri no abre nada. Se confirma con un diálogo propio.
+    linkHandler: { activate: (_e, uri) => confirmOpenLink(uri), allowNonHttpProtocols: true },
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
@@ -1402,6 +1405,43 @@ function restartSession(id) {
   saveState();
   select(id);
 }
+
+/* ───────── Enlaces de la terminal ───────── */
+
+const linkDialog = $("#link-dialog");
+const linkUrlEl = $("#link-url");
+const linkError = $("#link-error");
+let pendingLink = "";
+
+function confirmOpenLink(uri) {
+  if (!/^(https?:\/\/|mailto:)/i.test(uri)) return;
+  if (linkDialog.open) linkDialog.close();
+  pendingLink = uri;
+  linkUrlEl.textContent = uri;
+  linkError.hidden = true;
+  linkDialog.showModal();
+  linkDialog.querySelector("button[type=submit]").focus();
+}
+
+$("#link-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await invoke("open_url", { url: pendingLink });
+    linkDialog.close();
+  } catch (err) {
+    linkError.textContent = String(err);
+    linkError.hidden = false;
+  }
+});
+$("#link-cancel").addEventListener("click", () => linkDialog.close());
+$("#link-copy").addEventListener("click", () => {
+  navigator.clipboard.writeText(pendingLink).catch(() => {});
+  linkDialog.close();
+});
+linkDialog.addEventListener("close", () => {
+  pendingLink = "";
+  sessions.get(activeId)?.term?.focus();
+});
 
 async function closeSession(id, { confirm = true } = {}) {
   const s = sessions.get(id);

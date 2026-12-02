@@ -367,6 +367,25 @@ dialog .agent-grid { margin-bottom: 16px; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .error { margin: 0; color: #d1343f; font-size: 12px; }
 
+.link-dialog { width: 460px; }
+.link-dialog .link-lead { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+.link-dialog .link-url {
+  display: block;
+  max-height: 120px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--accent);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  word-break: break-all;
+  user-select: text;
+}
+.link-dialog .error { margin-top: 10px; }
+.actions-spacer { flex: 1; }
+
 /* ───────── Selector de tema ───────── */
 
 .theme-switch {

@@ -87,6 +87,7 @@ pub fn run() {
             notify::notify,
             shell::open_folder,
             shell::open_path,
+            shell::open_url,
             files::list_dir,
             files::create_entry,
             files::copy_into,

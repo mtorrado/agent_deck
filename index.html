@@ -145,6 +145,21 @@
       </form>
     </dialog>
 
+    <dialog id="link-dialog" class="link-dialog">
+      <form id="link-form" method="dialog">
+        <h2>Abrir enlace</h2>
+        <p class="link-lead">Se va a abrir en tu navegador:</p>
+        <code id="link-url" class="link-url"></code>
+        <p id="link-error" class="error" hidden></p>
+        <div class="actions">
+          <button type="button" id="link-copy" class="btn">Copiar</button>
+          <span class="actions-spacer"></span>
+          <button type="button" id="link-cancel" class="btn">Cancelar</button>
+          <button type="submit" class="btn primary">Abrir</button>
+        </div>
+      </form>
+    </dialog>
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
