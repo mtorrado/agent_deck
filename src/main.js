@@ -9,13 +9,15 @@ import "@fontsource/jetbrains-mono/700.css";
 import "@fontsource/jetbrains-mono/700-italic.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWindow, currentMonitor } from "@tauri-apps/api/window";
+import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as pickFolder, ask } from "@tauri-apps/plugin-dialog";
 import { logoEl } from "./agents.js";
 
 const $ = (sel) => document.querySelector(sel);
 const tabsEl = $("#tabs");
+const sidebarEl = $("#sidebar");
 const panesEl = $("#panes");
 const emptyEl = $("#empty");
 const waitingPill = $("#waiting-pill");
@@ -493,6 +495,7 @@ function updateWaitingPill() {
   const n = [...sessions.values()].filter((s) => s.attention).length;
   waitingPill.hidden = n === 0;
   waitingPill.textContent = n === 1 ? "1 esperando" : `${n} esperando`;
+  scheduleMiniSync();
 }
 
 function buildTab(s) {
@@ -853,6 +856,29 @@ function pastePaths(s, paths) {
   s.term.focus();
 }
 
+/**
+ * Destino en la barra lateral para abrir una sesión nueva en la carpeta soltada:
+ * el grupo bajo el puntero (o sin grupo), con el rectángulo a resaltar. Null fuera de ella.
+ */
+function sidebarDropTarget(x, y) {
+  const r = sidebarEl.getBoundingClientRect();
+  if (x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
+  const under = document.elementFromPoint(x, y);
+  const group = groups.find((g) => g.el.contains(under)) ?? null;
+  return { group, rect: (group?.el ?? sidebarEl).getBoundingClientRect() };
+}
+
+/** Abre el diálogo de nueva sesión con la carpeta de lo soltado (o la que contiene al archivo). */
+async function newSessionFromDrop(paths, group) {
+  for (const p of paths) {
+    const dir = await invoke("folder_of", { path: p }).catch(() => null);
+    if (!dir) continue;
+    // El nombre de la carpeta como nombre sugerido; la raíz de una unidad ("C:") no tiene.
+    const name = basename(dir);
+    return openDialog(undefined, dir, group?.id, name.endsWith(":") ? "" : name);
+  }
+}
+
 getCurrentWebview().onDragDropEvent(({ payload }) => {
   if (payload.type === "leave" || dialog.open) {
     dropBox.hidden = true;
@@ -862,23 +888,28 @@ getCurrentWebview().onDragDropEvent(({ payload }) => {
   // La posición llega en píxeles físicos.
   const x = payload.position.x / devicePixelRatio;
   const y = payload.position.y / devicePixelRatio;
-  // Sobre el panel de archivos se copia a esa carpeta; sobre una terminal se pega la ruta.
+  // Sobre el panel de archivos se copia a esa carpeta; sobre la barra lateral se abre
+  // una sesión nueva ahí; sobre una terminal se pega la ruta.
   const folder = filesDropTarget(x, y);
-  const s = folder ? null : sessionAt(x, y);
+  const side = folder ? null : sidebarDropTarget(x, y);
+  const s = folder || side ? null : sessionAt(x, y);
   if (payload.type === "drop") {
     dropBox.hidden = true;
     markFilesDrop(null);
     if (folder) copyIntoTree(payload.paths, folder.dir);
+    else if (side) newSessionFromDrop(payload.paths, side.group);
     else pastePaths(s, payload.paths);
     return;
   }
   // enter / over: mostrar dónde caería.
   markFilesDrop(folder?.el ?? null);
-  dropBox.hidden = !s;
-  if (s) {
-    const r = s.pane.getBoundingClientRect();
-    Object.assign(dropBox.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
-    dropBox.dataset.label = `Soltar en «${s.name}»`;
+  const box = side ? side.rect : s?.pane.getBoundingClientRect();
+  dropBox.hidden = !box;
+  if (box) {
+    Object.assign(dropBox.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+    dropBox.dataset.label = side
+      ? (side.group && !sidebarCollapsed ? `Nueva sesión en «${side.group.name}»` : "Nueva sesión")
+      : `Soltar en «${s.name}»`;
   }
 }).catch(() => {});
 
@@ -893,7 +924,8 @@ const fileTreeEl = $("#file-tree");
 const filesTitle = $("#files-title");
 const filesError = $("#files-error");
 const filesToggle = $("#files-toggle");
-let filesOpen = store.get("files", "") === "open";
+// Abierto por defecto; queda cerrado solo si alguna vez lo cerraste (se guarda "").
+let filesOpen = store.get("files", "open") === "open";
 /** Carpeta raíz que muestra el panel (la de la sesión enfocada), o null. */
 let filesRoot = null;
 /** Estado del árbol por carpeta raíz: { expanded: Set<ruta>, cache: Map<ruta, entradas | {error}>, selected }. */
@@ -911,7 +943,6 @@ function treeFor(root) {
 
 function setFilesOpen(open) {
   filesOpen = open;
-  document.documentElement.classList.toggle("files-open", open);
   filesToggle.classList.toggle("on", open);
   filesToggle.setAttribute("aria-pressed", String(open));
   filesToggle.title = `${open ? "Ocultar" : "Mostrar"} archivos (Ctrl+Shift+E)`;
@@ -931,6 +962,8 @@ async function loadDir(tree, dir) {
 /** Apunta el panel a la carpeta de la sesión enfocada. Se llama cada vez que cambia el foco. */
 async function syncFiles() {
   const root = filesOpen ? sessions.get(activeId)?.cwd || null : null;
+  // Encendido no alcanza: sin una sesión a la vista el panel no se muestra (estaría vacío).
+  document.documentElement.classList.toggle("files-open", !!root);
   if (root === filesRoot) return;
   filesRoot = root;
   pendingNew = null;
@@ -1249,6 +1282,8 @@ async function launch(s, resume) {
   }
 }
 
+const MINI_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><rect x="12" y="12" width="7" height="6" rx="1" /></svg>';
+const MINI_TITLE = "Modo mini: ventana chica siempre visible con esta sesión (Ctrl+Shift+M)";
 const FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>';
 
 /** Abre en el explorador de archivos la carpeta donde corre la sesión. */
@@ -1276,16 +1311,27 @@ function startSession(s, resume) {
     openFolder(s);
     s.term.focus();
   });
-  host.append(folderBtn);
-  // Con varias columnas el botón de carpeta vive en el encabezado, para no tapar la terminal.
+  // Al lado: modo mini con esta sesión.
+  const miniBtn = h("button", { className: "pane-folder", title: MINI_TITLE });
+  miniBtn.setAttribute("aria-label", "Modo mini con esta sesión");
+  miniBtn.innerHTML = MINI_ICON;
+  miniBtn.addEventListener("click", () => toggleMini(id));
+  host.append(h("div", { className: "pane-actions" }, miniBtn, folderBtn));
+  // Con varias columnas los botones viven en el encabezado, para no tapar la terminal.
   const headFolder = h("button", { className: "pane-close pane-head-folder", title: folderBtn.title });
   headFolder.innerHTML = FOLDER_ICON;
   headFolder.addEventListener("click", (e) => {
     e.stopPropagation();
     openFolder(s);
   });
+  const headMini = h("button", { className: "pane-close pane-head-folder", title: MINI_TITLE });
+  headMini.innerHTML = MINI_ICON;
+  headMini.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleMini(id);
+  });
   const head = h("header", { className: "pane-head", title: "Arrastrá para mover esta columna" },
-    logoEl(s.agent), h("span", { className: "pane-name", textContent: s.name }), headFolder, closeBtn);
+    logoEl(s.agent), h("span", { className: "pane-name", textContent: s.name }), headMini, headFolder, closeBtn);
   s.pane = h("div", { className: "pane" }, head, host);
   // Un click en cualquier parte del panel lo convierte en la columna enfocada.
   s.pane.addEventListener("pointerdown", () => { if (activeId !== id) select(id); }, true);
@@ -1412,6 +1458,8 @@ function raiseAttention(s, reason, detail) {
   if (reason && s.wait === reason && s.status === "waiting") return;
   s.status = "waiting";
   s.wait = reason;
+  s.waitDetail = detail ?? "";
+  s.waitAt = Date.now();
   const focused = document.hasFocus();
   // Si la estás mirando, no hace falta avisar.
   if (!(focused && visibleIds().includes(s.id))) s.attention = true;
@@ -1574,11 +1622,205 @@ document.addEventListener("keydown", (e) => {
   } else if (e.ctrlKey && e.shiftKey && key === "e") {
     e.preventDefault();
     setFilesOpen(!filesOpen);
+  } else if (e.ctrlKey && e.shiftKey && key === "m") {
+    e.preventDefault();
+    toggleMini();
   } else if (e.key === "F2" && activeId) {
     e.preventDefault();
     startRename(activeId);
   }
 }, true);
+
+// ───────────────────── Modo mini ─────────────────────
+// Picture-in-picture: la ventana se achica, queda siempre encima y muestra una sola
+// sesión, la que te necesita. Si otra pide algo, salta a esa. Se responde ahí mismo,
+// en su terminal. Al salir vuelve todo como estaba (tamaño, posición, columnas).
+
+const appWindow = getCurrentWindow();
+const miniBar = $("#mini-bar");
+const miniNext = $("#mini-next");
+/** Mientras está activo: lo necesario para volver ({ view, weights, activeId, bounds }). */
+let mini = null;
+let miniSyncQueued = false;
+
+/** Cuánto apura lo que espera una sesión (menor = más urgente), o null si no espera nada. */
+// 0 = te bloquea (permiso, pregunta, error): el modo mini salta a ella.
+// 1 = terminó o parece esperar y todavía no la viste: solo suma al contador.
+function miniRank(s) {
+  if (!isRunning(s) || s.status !== "waiting") return null;
+  if (["permission", "input", "error"].includes(s.wait)) return 0;
+  return s.attention ? 1 : null;
+}
+
+/** Sesiones esperándote, de la más urgente a la menos (y a igualdad, la que espera hace más). */
+function miniQueue() {
+  return [...sessions.values()]
+    .filter((s) => miniRank(s) !== null)
+    .sort((a, b) => miniRank(a) - miniRank(b) || (a.waitAt ?? 0) - (b.waitAt ?? 0));
+}
+
+function scheduleMiniSync() {
+  if (!mini || miniSyncQueued) return;
+  miniSyncQueued = true;
+  queueMicrotask(() => {
+    miniSyncQueued = false;
+    miniSync();
+  });
+}
+
+/** Elige qué sesión mostrar y refresca la barra. */
+function miniSync() {
+  if (!mini) return;
+  const current = sessions.get(activeId);
+  const queue = miniQueue();
+  const best = queue[0];
+  const currentRank = current ? miniRank(current) : null;
+  // Solo un pedido que bloquea saca de la vista a una sesión que no te está bloqueando.
+  if (best && best !== current && miniRank(best) === 0 && currentRank !== 0) {
+    select(best.id);
+    return; // select vuelve a disparar el sync
+  }
+  if (!current || !isRunning(current)) {
+    const fallback = flatIds().map((id) => sessions.get(id)).find(isRunning);
+    if (fallback && fallback !== current) return select(fallback.id);
+  }
+  renderMiniBar(sessions.get(activeId), queue);
+}
+
+function renderMiniBar(s, queue) {
+  const rank = s ? miniRank(s) : null;
+  miniBar.classList.toggle("urgent", rank === 0);
+  $("#mini-logo").replaceChildren(s ? logoEl(s.agent) : "");
+  $("#mini-name").textContent = s?.name ?? "Sin sesiones en curso";
+  let status = "";
+  if (s && (rank !== null || (s.status === "waiting" && s.wait))) {
+    status = WAIT_LABEL[s.wait] ?? "Esperando tu respuesta";
+    if (s.waitDetail && s.wait !== "done") status += `: ${s.waitDetail}`;
+  } else if (s) {
+    status = s.status === "working" ? (s.title || "Trabajando…") : STATUS_LABEL[s.status] ?? "";
+  }
+  $("#mini-status").textContent = status;
+  $("#mini-status").title = status;
+  const others = queue.filter((o) => o !== s);
+  miniNext.hidden = others.length === 0;
+  miniNext.textContent = `+${others.length} esperando`;
+  miniNext.title = `Ir a ${others.map((o) => `«${o.name}»`).join(", ")}`;
+}
+
+/** Área de trabajo del monitor donde está la ventana (en píxeles físicos). */
+async function workArea() {
+  const m = await currentMonitor().catch(() => null);
+  return m?.workArea ?? (m ? { position: m.position, size: m.size } : null);
+}
+
+/** `preferId`: la sesión pedida (botón de su panel); si no, la que más te necesita. */
+async function enterMini(preferId) {
+  if (mini) return;
+  const running = [...sessions.values()].filter(isRunning);
+  if (!running.length) return;
+  hideMenu();
+  const [position, size, maximized] = await Promise.all([
+    appWindow.outerPosition(), appWindow.innerSize(), appWindow.isMaximized(),
+  ]);
+  mini = { view: [...view], weights: [...weights], activeId, bounds: { position, size, maximized } };
+
+  // Una sola columna: la sesión que más te necesita, o la que estabas mirando.
+  const current = sessions.get(activeId);
+  const urgent = miniQueue().find((s) => miniRank(s) === 0);
+  const preferred = sessions.get(preferId);
+  const start = (preferred && isRunning(preferred) ? preferred : null)
+    ?? urgent ?? (current && isRunning(current) ? current : running[0]);
+  view.splice(0, view.length, start.id);
+  weights.splice(0, weights.length, 1);
+  document.documentElement.classList.add("mini");
+  miniBar.hidden = false;
+
+  if (maximized) await appWindow.unmaximize();
+  await appWindow.setDecorations(false);
+  await appWindow.setAlwaysOnTop(true);
+  await appWindow.setShadow(true).catch(() => {});
+  await appWindow.setMinSize(new LogicalSize(320, 180));
+  const scale = await appWindow.scaleFactor();
+  let saved = null;
+  try { saved = JSON.parse(store.get("miniBounds", "null")); } catch { /* sin guardar */ }
+  const w = saved?.w ?? Math.round(560 * scale);
+  const hgt = saved?.h ?? Math.round(340 * scale);
+  await appWindow.setSize(new PhysicalSize(w, hgt));
+  const area = await workArea().catch(() => null);
+  if (area) {
+    const margin = Math.round(16 * scale);
+    const inside = (x, y) => x >= area.position.x && y >= area.position.y
+      && x + w <= area.position.x + area.size.width && y + hgt <= area.position.y + area.size.height;
+    const [x, y] = saved && inside(saved.x, saved.y)
+      ? [saved.x, saved.y]
+      : [area.position.x + area.size.width - w - margin, area.position.y + area.size.height - hgt - margin];
+    await appWindow.setPosition(new PhysicalPosition(x, y)).catch(() => {});
+  }
+  select(start.id);
+}
+
+async function exitMini() {
+  if (!mini) return;
+  const state = mini;
+  const shown = activeId;
+  // El tamaño y lugar que le diste a la ventana mini se recuerdan para la próxima.
+  try {
+    const [pos, size] = await Promise.all([appWindow.outerPosition(), appWindow.innerSize()]);
+    store.set("miniBounds", JSON.stringify({ x: pos.x, y: pos.y, w: size.width, h: size.height }));
+  } catch { /* no se guarda */ }
+  mini = null;
+  document.documentElement.classList.remove("mini");
+  miniBar.hidden = true;
+
+  await appWindow.setAlwaysOnTop(false);
+  await appWindow.setDecorations(true);
+  await appWindow.setMinSize(new LogicalSize(760, 480));
+  const { position, size, maximized } = state.bounds;
+  await appWindow.setSize(new PhysicalSize(size.width, size.height));
+  await appWindow.setPosition(new PhysicalPosition(position.x, position.y));
+  if (maximized) await appWindow.maximize();
+
+  // Volver a las columnas de antes (sin las sesiones que se cerraron mientras tanto)
+  // y dejar a la vista la que estabas atendiendo en el modo mini.
+  view.length = 0;
+  weights.length = 0;
+  state.view.forEach((id, i) => {
+    if (sessions.get(id)?.term) {
+      view.push(id);
+      weights.push(state.weights[i]);
+    }
+  });
+  activeId = view.includes(state.activeId) ? state.activeId : view[0] ?? null;
+  if (shown && sessions.get(shown)?.term) select(shown);
+  else if (activeId) focusSession(activeId);
+  else {
+    layoutPanes();
+    updateEmpty();
+  }
+}
+
+let miniBusy = false;
+async function toggleMini(preferId) {
+  if (miniBusy) return;
+  miniBusy = true;
+  try {
+    await (mini ? exitMini() : enterMini(typeof preferId === "string" ? preferId : undefined));
+  } catch (err) {
+    console.error("modo mini:", err);
+  } finally {
+    miniBusy = false;
+  }
+}
+
+$("#mini-exit").addEventListener("click", () => toggleMini());
+miniNext.addEventListener("click", () => {
+  const next = miniQueue().find((s) => s.id !== activeId);
+  if (next) select(next.id);
+});
+// Doble click en la barra: volver a la ventana completa.
+miniBar.addEventListener("dblclick", (e) => {
+  if (!e.target.closest("button")) toggleMini();
+});
 
 // ───────────────────── Diálogo "Nueva sesión" ─────────────────────
 
@@ -1615,9 +1857,10 @@ function pick(id) {
 
 /**
  * Abre el diálogo. `cwd` fuerza la carpeta (p. ej. al invocar `agent` desde una
- * terminal) y `groupId` preselecciona el grupo donde quedará la pestaña.
+ * terminal), `groupId` preselecciona el grupo donde quedará la pestaña y `name`
+ * sugiere un nombre (queda seleccionado: escribir encima lo reemplaza).
  */
-function openDialog(agentId, cwd, groupId) {
+function openDialog(agentId, cwd, groupId, name) {
   if (dialog.open) {
     if (cwd) fCwd.value = cwd;
     return;
@@ -1626,7 +1869,7 @@ function openDialog(agentId, cwd, groupId) {
   const remembered = store.get("lastAgent", "claude");
   const usable = (id) => agents.some((a) => a.id === id && a.available);
   const initial = [agentId, remembered, "claude"].find(usable) ?? agents.find((a) => a.available)?.id ?? "custom";
-  fName.value = "";
+  fName.value = name ?? "";
   fArgs.value = "";
   fError.hidden = true;
   fCwd.value = cwd || store.get("lastCwd", fCwd.value);
@@ -1639,6 +1882,7 @@ function openDialog(agentId, cwd, groupId) {
   pick(initial);
   dialog.showModal();
   fName.focus();
+  fName.select();
 }
 
 $("#new-btn").addEventListener("click", () => openDialog());

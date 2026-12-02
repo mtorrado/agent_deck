@@ -22,8 +22,12 @@ Requiere Node.js y Rust.
 
 ```sh
 npm install
-npm run tauri dev
+npm run app:dev
 ```
+
+`app:dev` usa otro identificador (`src-tauri/tauri.dev.conf.json`), así que corre al lado del AgentDeck instalado sin chocar con su instancia única ni compartir sus sesiones guardadas. `npm run tauri dev` usa el identificador real.
+
+`npm run app:exe` (Windows) compila esa misma versión dev como un `.exe` independiente y lo deja en la raíz del repo: `AgentDeck Dev.exe` (ignorado por git). Para actualizarlo, cerrarlo y volver a correr el comando.
 
 ## Instaladores
 

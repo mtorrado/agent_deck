@@ -278,3 +278,13 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// Carpeta para una sesión nueva a partir de algo soltado en la barra lateral:
+/// la carpeta misma, o la que contiene al archivo. `None` si la ruta no existe.
+#[tauri::command]
+pub fn folder_of(path: String) -> Option<String> {
+    let p = Path::new(&path);
+    let meta = fs::metadata(p).ok()?;
+    let dir = if meta.is_dir() { p } else { p.parent()? };
+    Some(dir.to_string_lossy().into_owned())
+}

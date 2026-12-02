@@ -90,6 +90,7 @@ pub fn run() {
             files::list_dir,
             files::create_entry,
             files::copy_into,
+            files::folder_of,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar AgentDeck");

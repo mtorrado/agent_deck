@@ -1,0 +1,16 @@
+{
+  "identifier": "dev.agentdeck.app.dev",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "AgentDeck (dev)",
+        "width": 1080,
+        "height": 700,
+        "center": true,
+        "minWidth": 760,
+        "minHeight": 480
+      }
+    ]
+  }
+}

@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "app:dev": "tauri dev --config src-tauri/tauri.dev.conf.json",
+    "app:exe": "node scripts/build-dev-exe.mjs",
     "build": "vite build",
     "tauri": "tauri"
   },

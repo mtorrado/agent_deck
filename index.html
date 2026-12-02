@@ -15,7 +15,6 @@
         document.documentElement.dataset.theme = mode;
         try {
           if (localStorage.getItem("sidebar") === "collapsed") document.documentElement.classList.add("sidebar-collapsed");
-          if (localStorage.getItem("files") === "open") document.documentElement.classList.add("files-open");
         } catch {}
       })();
     </script>
@@ -64,6 +63,17 @@
     </aside>
 
     <main id="main">
+      <header id="mini-bar" data-tauri-drag-region hidden>
+        <span id="mini-logo"></span>
+        <span class="mini-text" data-tauri-drag-region>
+          <span id="mini-name" class="mini-name" data-tauri-drag-region></span>
+          <span id="mini-status" class="mini-status" data-tauri-drag-region></span>
+        </span>
+        <button id="mini-next" type="button" class="mini-next" hidden></button>
+        <button id="mini-exit" type="button" class="head-btn" title="Volver a la ventana completa (Ctrl+Shift+M)" aria-label="Salir del modo mini">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" /></svg>
+        </button>
+      </header>
       <div id="panes"></div>
       <section id="empty">
         <h1 id="empty-title">Sin sesiones abiertas</h1>

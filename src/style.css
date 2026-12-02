@@ -701,11 +701,15 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; }
 /* ───────── Botón flotante "Abrir carpeta" ───────── */
 
 .pane-term { position: relative; }
-.pane-folder {
+.pane-actions {
   position: absolute;
   top: 2px;
   right: 18px; /* deja libre la barra de scroll */
   z-index: 4;
+  display: flex;
+  gap: 6px;
+}
+.pane-folder {
   width: 28px;
   height: 28px;
   display: grid;
@@ -713,12 +717,17 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; }
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--panel);
-  color: var(--muted);
+  color: color-mix(in srgb, var(--accent) 50%, var(--muted));
   cursor: pointer;
-  opacity: 0.4;
-  transition: opacity 0.12s;
+  opacity: 0.85;
+  transition: opacity 0.12s, background 0.12s, border-color 0.12s, color 0.12s;
 }
-.pane-folder:hover { opacity: 1; color: var(--text); border-color: var(--accent); }
+.pane-folder:hover {
+  opacity: 1;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  border-color: var(--accent);
+}
 .pane-folder svg {
   width: 15px;
   height: 15px;
@@ -759,7 +768,7 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; }
 #panes.split .pane-head { cursor: grab; }
 .pane.dragging { opacity: 0.55; }
 
-#panes.split .pane-folder { display: none; }
+#panes.split .pane-actions { display: none; }
 .pane-head-folder svg {
   width: 13px;
   height: 13px;
@@ -864,3 +873,48 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; }
   font-size: 12px;
 }
 .files-error[hidden] { display: none; }
+
+/* ───────── Modo mini (ventana chica, siempre encima) ───────── */
+/* Solo la sesión que necesita atención, con una barra que también sirve para mover la ventana. */
+
+#mini-bar { display: none; }
+.mini #sidebar, .mini #files, .mini #empty, .mini .pane-actions, .mini .pane-head, .mini .split-divider { display: none !important; }
+.mini #mini-bar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 0 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  cursor: default;
+}
+.mini #panes { top: 34px; }
+.mini .pane { inset: 4px 2px 2px 6px; }
+.mini #mini-bar.urgent {
+  background: color-mix(in srgb, var(--attention) 16%, var(--panel));
+  border-bottom-color: color-mix(in srgb, var(--attention) 50%, transparent);
+}
+#mini-logo { display: contents; }
+#mini-bar .logo { width: 20px; height: 20px; border-radius: 5px; flex: none; }
+#mini-bar .logo svg { width: 12px; height: 12px; }
+#mini-bar .logo.mono { font-size: 8px; }
+.mini-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; overflow: hidden; }
+.mini-name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 45%; }
+.mini-status { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+#mini-bar.urgent .mini-status { color: var(--attention); font-weight: 600; }
+.mini-next {
+  flex: none;
+  padding: 2px 9px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--attention) 18%, transparent);
+  color: var(--attention);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mini-next:hover { background: color-mix(in srgb, var(--attention) 30%, transparent); }
+.mini-next[hidden] { display: none; }
