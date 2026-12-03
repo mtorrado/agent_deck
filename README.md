@@ -7,6 +7,7 @@ Un panel de control para trabajar con varios agentes de código a la vez. En lug
 - **Avisos:** indicador en la pestaña, parpadeo en la barra de tareas y notificación del sistema cuando un agente termina, pide permiso o hace una pregunta. Con Claude Code usa sus hooks para saber exactamente qué pasó; con el resto, una heurística sobre la salida de la terminal.
 - **Sesiones persistentes:** al reabrir la app las pestañas siguen ahí y retoman la conversación anterior.
 - **Panel de archivos:** árbol de la carpeta de la sesión (`Ctrl+Shift+E`) para crear archivos y carpetas, abrirlos, arrastrarlos al prompt y copiar adentro lo que sueltes desde el escritorio.
+- **Uso de Claude:** al pie del panel de archivos, el contexto que lleva la sesión y los límites de 5 horas y semanal de la cuenta (los de la cuenta, solo con suscripción). Sale del `statusLine` de Claude Code; si ya tenés uno configurado, se sigue mostrando.
 - **Zoom de las terminales:** con los atajos de un navegador: `Ctrl` + rueda, `Ctrl` + `+` / `-` y `Ctrl+0` para volver al 100% (`⌘` en macOS).
 - **Arrastrar archivos:** soltá un archivo del Explorador o de Finder sobre una sesión para pegar su ruta en el prompt.
 - **Cualquier CLI:** Claude Code, Codex, Gemini, Antigravity, una terminal común o un comando propio.

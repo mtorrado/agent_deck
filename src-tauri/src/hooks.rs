@@ -10,6 +10,11 @@
 //!
 //! La sesión, el puerto y el token llegan al cliente por variables de entorno que
 //! AgentDeck define en el PTY y que Claude Code hereda a sus hooks.
+//!
+//! El mismo archivo de settings registra el `statusLine` (ver `statusline`), que
+//! viaja por el mismo camino y se emite como `agent-status`.
+
+use crate::statusline;
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -83,6 +88,12 @@ struct HookEvent {
 pub fn run_client() {
     let mut input = String::new();
     let _ = std::io::stdin().take(MAX_PAYLOAD).read_to_string(&mut input);
+    let payload: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
+    send("payload", &payload);
+}
+
+/// Manda un mensaje a la app desde un proceso cliente, bajo la clave `kind`.
+pub fn send(kind: &str, data: &Value) {
     let (Ok(port), Ok(token), Ok(session)) = (
         std::env::var(ENV_PORT),
         std::env::var(ENV_TOKEN),
@@ -93,8 +104,8 @@ pub fn run_client() {
     let Ok(port) = port.parse::<u16>() else {
         return;
     };
-    let payload: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
-    let message = json!({ "token": token, "session": session, "payload": payload });
+    let mut message = json!({ "token": token, "session": session });
+    message[kind] = data.clone();
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) {
         let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
@@ -120,8 +131,11 @@ pub fn start(app: &AppHandle) -> HookServer {
             if stream.take(MAX_PAYLOAD).read_to_string(&mut text).is_err() {
                 continue;
             }
-            if let Some(event) = parse_event(&text, &expected) {
+            let Some(msg) = authorized(&text, &expected) else { continue };
+            if let Some(event) = parse_event(&msg) {
                 let _ = handle.emit("agent-hook", event);
+            } else if let Some(event) = statusline::parse_event(&msg) {
+                let _ = handle.emit("agent-status", event);
             }
         }
     });
@@ -134,11 +148,13 @@ pub fn start(app: &AppHandle) -> HookServer {
     }
 }
 
-fn parse_event(text: &str, expected_token: &str) -> Option<HookEvent> {
+/// El mensaje, solo si trae el token de esta instancia de la app.
+fn authorized(text: &str, expected_token: &str) -> Option<Value> {
     let msg: Value = serde_json::from_str(text).ok()?;
-    if msg.get("token")?.as_str()? != expected_token {
-        return None;
-    }
+    (msg.get("token")?.as_str()? == expected_token).then_some(msg)
+}
+
+fn parse_event(msg: &Value) -> Option<HookEvent> {
     let payload = msg.get("payload")?;
     let field = |name: &str| payload.get(name).and_then(Value::as_str).map(str::to_string);
     Some(HookEvent {
@@ -191,11 +207,12 @@ fn write_settings(app: &AppHandle, base: &str, model_switch: bool) -> Option<Pat
     let name = if cfg!(debug_assertions) { format!("{base}-dev.json") } else { format!("{base}.json") };
     let path = app.path().app_local_data_dir().ok()?.join(name);
     std::fs::create_dir_all(path.parent()?).ok()?;
-    std::fs::write(&path, settings_json(&exe.to_string_lossy(), model_switch)).ok()?;
+    let exe = exe.to_string_lossy();
+    std::fs::write(&path, settings_json(&exe, model_switch, statusline::settings_entry(&exe))).ok()?;
     Some(path)
 }
 
-fn settings_json(exe: &str, model_switch: bool) -> String {
+fn settings_json(exe: &str, model_switch: bool, status_line: Value) -> String {
     // Forma "exec" (con `args`): Claude Code lanza el ejecutable directo, sin shell,
     // así no depende de Git Bash ni de cómo se escapen las comillas de la ruta.
     let entry = json!([{
@@ -207,7 +224,7 @@ fn settings_json(exe: &str, model_switch: bool) -> String {
             .chain(model_switch.then_some(&MODEL_SWITCH_EVENT))
             .map(|e| (e.to_string(), entry.clone()))
             .collect();
-    json!({ "hooks": hooks }).to_string()
+    json!({ "hooks": hooks, "statusLine": status_line }).to_string()
 }
 
 fn random_token() -> String {
@@ -224,7 +241,9 @@ mod tests {
     fn settings_register_every_event_with_this_exe() {
         let exe = r"C:\Program Files\AgentDeck\agent-deck.exe";
         for model_switch in [false, true] {
-            let v: Value = serde_json::from_str(&settings_json(exe, model_switch)).unwrap();
+            let status = json!({ "type": "command", "command": "linea" });
+            let v: Value = serde_json::from_str(&settings_json(exe, model_switch, status)).unwrap();
+            assert_eq!(v["statusLine"]["command"], "linea");
             for event in EVENTS {
                 let hook = &v["hooks"][event][0]["hooks"][0];
                 assert_eq!(hook["type"], "command");
@@ -258,12 +277,12 @@ mod tests {
             "payload": { "hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission to use Bash" }
         })
         .to_string();
-        let event = parse_event(&text, "abc").unwrap();
+        let event = parse_event(&authorized(&text, "abc").unwrap()).unwrap();
         assert_eq!(event.id, "s1");
         assert_eq!(event.event, "Notification");
         assert_eq!(event.notification_type.as_deref(), Some("permission_prompt"));
-        assert!(parse_event(&text, "otro").is_none());
-        assert!(parse_event("no es json", "abc").is_none());
+        assert!(authorized(&text, "otro").is_none());
+        assert!(authorized("no es json", "abc").is_none());
     }
 
     #[test]

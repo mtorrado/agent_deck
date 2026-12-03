@@ -911,6 +911,45 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; }
 }
 .files-error[hidden] { display: none; }
 
+/* ───────── Uso de Claude: contexto de la sesión y límites de la cuenta ───────── */
+
+.usage { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
+.usage[hidden] { display: none; }
+.usage section { padding: 8px 14px 10px; border-top: 1px solid var(--line); }
+.usage h3 {
+  margin: 0 0 5px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+.usage-row { display: flex; align-items: center; gap: 8px; height: 18px; }
+.usage-label { flex: none; width: 52px; color: var(--muted); }
+.usage-bar { flex: 1; height: 6px; overflow: hidden; border-radius: 3px; background: var(--panel-3); }
+.usage-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.usage-value { flex: none; width: 34px; text-align: right; }
+.usage-row.warn .usage-bar i { background: var(--attention); }
+.usage-row.warn .usage-value { color: var(--attention); font-weight: 600; }
+.usage-row.critical .usage-bar i { background: var(--urgent); }
+.usage-row.critical .usage-value { color: var(--urgent); font-weight: 600; }
+/* Valor guardado de la ejecución anterior, todavía sin confirmar. */
+.usage-row.stale { opacity: 0.55; }
+
+/* Punto sobre el botón del panel: algo pasó el 80%. */
+#files-toggle { position: relative; }
+#files-toggle.alert::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--attention);
+}
+#files-toggle.alert.critical::after { background: var(--urgent); }
+
 /* ───────── Zoom ───────── */
 
 .zoom-badge {
@@ -964,6 +1003,9 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; }
 /* El modelo no se recorta: si falta lugar, cede el estado. */
 .mini-model { flex: none; color: var(--muted); font-size: 12px; }
 .mini-model[hidden] { display: none; }
+.mini-usage { flex: none; color: var(--attention); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mini-usage.critical { color: var(--urgent); }
+.mini-usage[hidden] { display: none; }
 .mini-next {
   flex: none;
   padding: 2px 9px;

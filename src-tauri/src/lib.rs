@@ -6,6 +6,7 @@ mod notify;
 mod pty;
 mod scanner;
 mod shell;
+mod statusline;
 
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
@@ -37,6 +38,11 @@ pub fn run() {
     // Invocado por Claude Code como hook: reenviar el evento a la app y salir.
     if args.iter().any(|a| a == hooks::HOOK_FLAG) {
         hooks::run_client();
+        return;
+    }
+    // Invocado como `statusLine` de Claude Code: lo mismo, con el uso de la sesión.
+    if args.iter().any(|a| a == statusline::FLAG) {
+        statusline::run_client();
         return;
     }
     #[cfg(not(windows))]

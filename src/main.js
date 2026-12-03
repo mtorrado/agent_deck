@@ -602,6 +602,14 @@ function hideMenu() {
 document.addEventListener("pointerdown", (e) => { if (!menu.contains(e.target)) hideMenu(); }, true);
 window.addEventListener("blur", hideMenu);
 
+// En las barras laterales no va el menú del navegador (Actualizar, Compartir,
+// Inspeccionar…): solo los propios. En los campos de texto se deja, para copiar y pegar.
+for (const bar of [sidebarEl, $("#files")]) {
+  bar.addEventListener("contextmenu", (e) => {
+    if (!e.target.closest("input")) e.preventDefault();
+  });
+}
+
 function startRename(id) {
   const s = sessions.get(id);
   if (!s || s.renaming) return;
@@ -953,7 +961,6 @@ function setFilesOpen(open) {
   filesOpen = open;
   filesToggle.classList.toggle("on", open);
   filesToggle.setAttribute("aria-pressed", String(open));
-  filesToggle.title = `${open ? "Ocultar" : "Mostrar"} archivos (Ctrl+Shift+E)`;
   store.set("files", open ? "open" : "");
   renderFiles();
   syncFiles();
@@ -969,6 +976,7 @@ async function loadDir(tree, dir) {
 
 /** Apunta el panel a la carpeta de la sesión enfocada. Se llama cada vez que cambia el foco. */
 async function syncFiles() {
+  renderUsage();
   const root = filesOpen ? sessions.get(activeId)?.cwd || null : null;
   // Encendido no alcanza: sin una sesión a la vista el panel no se muestra (estaría vacío).
   document.documentElement.classList.toggle("files-open", !!root);
@@ -1246,6 +1254,8 @@ function addSession(def, { start = true, group = root } = {}) {
     title: "", status: "saved", attention: false, renaming: false, code: null,
     // hooked: llegan hooks de Claude Code; wait: por qué espera (ver raiseAttention).
     hooked: false, wait: null, pendingPermission: null,
+    // context: porcentaje de contexto usado (lo informa el statusLine de Claude), o null.
+    context: null,
     // model: el que informa Claude; modelChoice: alias elegido en el combo (se guarda).
     model: "", modelChoice: def.modelChoice || "", prompt: emptyPrompt(), modelChips: [],
     term: null, fit: null, pane: null, resumed: false, startedAt: 0,
@@ -1284,7 +1294,9 @@ async function launch(s, resume) {
   s.status = "working";
   s.code = null;
   s.prompt = emptyPrompt();
+  s.context = null;
   renderTab(s);
+  renderUsage();
   try {
     await invoke("create_session", {
       id: s.id, agent: s.agent, command: s.command || null, args: launchArgs(s, resume) || null,
@@ -1811,6 +1823,143 @@ $("#resume-all").addEventListener("click", () => {
   if (saved.length) select(saved[0].id);
 });
 
+// ───────────────────── Uso de Claude ─────────────────────
+// Llega por el `statusLine` de Claude Code. El contexto es de cada sesión; las
+// ventanas de 5 horas y semanal son de la cuenta: iguales para todas las pestañas.
+// Se ven al pie del panel de archivos; si algo pasa el 80%, además se marca el botón
+// del panel (por si está cerrado) y se avisa en la barra del modo mini.
+
+const USAGE_WARN = 70;
+const USAGE_ALERT = 80;
+const USAGE_CRITICAL = 90;
+const ACCOUNT_WINDOWS = [
+  { key: "fiveHour", label: "5 h", name: "Límite de 5 horas" },
+  { key: "sevenDay", label: "Semana", name: "Límite semanal" },
+];
+const usageEl = $("#usage");
+
+/** Último dato de cada ventana: { used, resetsAt (s), at (ms), live (llegó en esta ejecución) }. */
+const account = {};
+try {
+  const saved = JSON.parse(store.get("accountUsage", "{}"));
+  for (const { key } of ACCOUNT_WINDOWS) if (saved[key]) account[key] = { ...saved[key], live: false };
+} catch { /* se ignora */ }
+
+/** El dato de una ventana, o null si no hay o ya se reinició. */
+const accountWindow = (key) => (account[key]?.resetsAt * 1000 > Date.now() ? account[key] : null);
+
+function updateAccount(key, next) {
+  if (!next || next.resetsAt * 1000 <= Date.now()) return;
+  const prev = account[key];
+  // Dentro de una misma ventana el uso solo sube: una sesión quieta puede repetir un
+  // valor viejo, y no tiene que pisar al más nuevo.
+  const used = prev?.resetsAt === next.resetsAt ? Math.max(prev.used, next.used) : next.used;
+  account[key] = { used, resetsAt: next.resetsAt, at: Date.now(), live: true };
+  store.set("accountUsage", JSON.stringify(account));
+}
+
+const percent = (used) => `${Math.round(used)}%`;
+const usageLevel = (used) => (used >= USAGE_CRITICAL ? "critical" : used >= USAGE_WARN ? "warn" : "");
+
+/** "Se reinicia hoy a las 18:30 (en 2 h 10 min)". */
+function resetText(resetsAt) {
+  const date = new Date(resetsAt * 1000);
+  const time = date.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+  const day = date.toDateString() === new Date().toDateString()
+    ? "hoy"
+    : `el ${date.toLocaleDateString("es", { weekday: "long", day: "numeric", month: "numeric" })}`;
+  const minutes = Math.max(1, Math.round((date - Date.now()) / 60000));
+  const [d, hours, min] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60), minutes % 60];
+  const left = d ? `${d} d ${hours} h` : hours ? `${hours} h ${min} min` : `${min} min`;
+  return `Se reinicia ${day} a las ${time} (en ${left})`;
+}
+
+function agoText(at) {
+  const minutes = Math.floor((Date.now() - at) / 60000);
+  if (minutes < 1) return "actualizado recién";
+  if (minutes < 60) return `actualizado hace ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `actualizado hace ${hours} h` : `actualizado hace ${Math.floor(hours / 24)} d`;
+}
+
+const sessionContext = (s) => (s && isRunning(s) ? s.context : null);
+
+/** Todo lo que hay para mostrar sobre la sesión `s` y la cuenta. */
+function usageItems(s) {
+  const items = [];
+  const context = sessionContext(s);
+  if (context != null) {
+    items.push({
+      group: "Esta sesión", label: "Contexto", used: context,
+      title: `Contexto usado por «${s.name}»: ${percent(context)}`,
+    });
+  }
+  for (const { key, label, name } of ACCOUNT_WINDOWS) {
+    const w = accountWindow(key);
+    if (!w) continue;
+    items.push({
+      group: "Cuenta", label, used: w.used, stale: !w.live,
+      title: `${name}: ${percent(w.used)}\n${resetText(w.resetsAt)}\n${agoText(w.at)}`,
+    });
+  }
+  return items;
+}
+
+function usageRow({ label, used, title, stale }) {
+  const fill = h("i");
+  fill.style.width = `${Math.min(100, Math.max(0, used))}%`;
+  const row = h("div", { className: `usage-row ${usageLevel(used)}`, title },
+    h("span", { className: "usage-label", textContent: label }),
+    h("span", { className: "usage-bar" }, fill),
+    h("span", { className: "usage-value", textContent: percent(used) }),
+  );
+  row.classList.toggle("stale", !!stale);
+  return row;
+}
+
+/** El más alto de los datos que pasan el umbral de aviso, o null. */
+const usageAlert = (items) => items.filter((i) => i.used >= USAGE_ALERT).sort((a, b) => b.used - a.used)[0] ?? null;
+
+function renderUsage() {
+  const items = usageItems(sessions.get(activeId));
+  const sections = ["Esta sesión", "Cuenta"].map((group) => {
+    const rows = items.filter((i) => i.group === group);
+    if (!rows.length) return null;
+    return h("section", {}, h("h3", { textContent: group }), ...rows.map(usageRow));
+  }).filter(Boolean);
+  usageEl.replaceChildren(...sections);
+  usageEl.hidden = sections.length === 0;
+
+  const alert = usageAlert(items);
+  filesToggle.classList.toggle("alert", !!alert);
+  filesToggle.classList.toggle("critical", !!alert && alert.used >= USAGE_CRITICAL);
+  const action = `${filesOpen ? "Ocultar" : "Mostrar"} archivos y uso (Ctrl+Shift+E)`;
+  filesToggle.title = alert ? `${action}\n${alert.title}` : action;
+  if (mini) renderMiniUsage();
+}
+
+function renderMiniUsage() {
+  const el = $("#mini-usage");
+  const alert = usageAlert(usageItems(sessions.get(activeId)));
+  el.hidden = !alert;
+  if (!alert) return;
+  el.textContent = `${alert.label} ${percent(alert.used)}`;
+  el.title = alert.title;
+  el.classList.toggle("critical", alert.used >= USAGE_CRITICAL);
+}
+
+listen("agent-status", ({ payload }) => {
+  const s = sessions.get(payload.id);
+  if (!s || !isRunning(s)) return;
+  s.context = payload.context;
+  updateAccount("fiveHour", payload.fiveHour);
+  updateAccount("sevenDay", payload.sevenDay);
+  renderUsage();
+});
+
+// Los textos de "en 2 h 10 min" envejecen, y las ventanas vencidas se ocultan.
+setInterval(renderUsage, 30000);
+
 // ───────────────────── Eventos del backend ─────────────────────
 
 const decode = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -1966,6 +2115,7 @@ listen("session-exit", ({ payload }) => {
   s.attention = false;
   s.term.writeln(`\r\n\x1b[90m[proceso finalizado${payload.code ? ` · código ${payload.code}` : ""}]\x1b[0m`);
   renderTab(s);
+  renderUsage();
   if (s.id === updateSessionId) afterClaudeUpdate(s);
 });
 
@@ -2152,6 +2302,7 @@ function renderMiniBar(s, queue) {
   const model = s?.agent === "claude" ? s.model || s.modelChoice : "";
   $("#mini-model").hidden = !model;
   $("#mini-model").textContent = model ? `· ${modelName(model)}` : "";
+  renderMiniUsage();
   const others = queue.filter((o) => o !== s);
   miniNext.hidden = others.length === 0;
   miniNext.textContent = `+${others.length} esperando`;
