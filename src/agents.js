@@ -1,29 +1,28 @@
 // Identidad visual de cada CLI. Los logos oficiales salen de simple-icons;
-// los que no están ahí (p. ej. Codex/OpenAI, Aider) usan un monograma.
+// los que no están ahí usan un PNG propio (Codex, PowerShell…) o un monograma.
 // Para usar un logo propio: agregá `svg: "<svg ...>...</svg>"` a la entrada,
 // o `img: <ruta importada>` para un PNG (ver Antigravity).
 import {
   siClaude,
-  siGooglegemini,
   siGithubcopilot,
   siCursor,
-  siOpencode,
-  siQwen,
 } from "simple-icons";
 import antigravityLogo from "./logos/antigravity.png";
+import codexLogo from "./logos/codex.png";
+import powershellLogo from "./logos/powershell.png";
+import cmdLogo from "./logos/cmd.png";
+
+// Fuera de Windows el agente "shell" es la terminal del sistema (zsh/bash), no PowerShell.
+const IS_WINDOWS = navigator.userAgent.includes("Windows");
 
 export const AGENT_UI = {
   claude: { icon: siClaude, bg: "#d97757" },
-  codex: { mono: "Cx", bg: "#10a37f" },
+  codex: { img: codexLogo, bg: "#f3f5f9" },
   antigravity: { img: antigravityLogo, bg: "#f3f5f9" },
-  gemini: { icon: siGooglegemini, bg: "linear-gradient(135deg,#4285f4,#9b72cb 55%,#d96570)" },
   copilot: { icon: siGithubcopilot, bg: "#2b3137" },
   cursor: { icon: siCursor, bg: "#2a2a2a" },
-  opencode: { icon: siOpencode, bg: "#3a3d45" },
-  qwen: { icon: siQwen, bg: "#6950ef" },
-  aider: { mono: "Ai", bg: "#14a35a" },
-  shell: { mono: ">_", bg: "#2f6fb5" },
-  cmd: { mono: "C:\\", bg: "#0c0c0c" },
+  shell: IS_WINDOWS ? { img: powershellLogo, bg: "#f3f5f9" } : { mono: ">_", bg: "#2f6fb5" },
+  cmd: { img: cmdLogo, bg: "#f3f5f9" },
   custom: { mono: "$", bg: "#5b6472" },
 };
 

@@ -10,7 +10,7 @@ Un panel de control para trabajar con varios agentes de código a la vez. En lug
 - **Uso de Claude:** al pie del panel de archivos, el contexto que lleva la sesión y los límites de 5 horas y semanal de la cuenta (los de la cuenta, solo con suscripción). Sale del `statusLine` de Claude Code; si ya tenés uno configurado, se sigue mostrando.
 - **Zoom de las terminales:** con los atajos de un navegador: `Ctrl` + rueda, `Ctrl` + `+` / `-` y `Ctrl+0` para volver al 100% (`⌘` en macOS).
 - **Arrastrar archivos:** soltá un archivo del Explorador o de Finder sobre una sesión para pegar su ruta en el prompt.
-- **Cualquier CLI:** Claude Code, Codex, Gemini, Antigravity, una terminal común o un comando propio.
+- **Cualquier CLI:** Claude Code, Codex, Antigravity, una terminal común o un comando propio.
 
 Hecha con Tauri 2 (Rust) y xterm.js. Funciona en Windows y macOS.
 

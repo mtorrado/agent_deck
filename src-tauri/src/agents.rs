@@ -14,14 +14,10 @@ struct AgentDef {
 const AGENTS: &[AgentDef] = &[
     AgentDef { id: "claude", label: "Claude Code", programs: &["claude"], default_args: &[] },
     AgentDef { id: "codex", label: "Codex", programs: &["codex"], default_args: &[] },
-    // Reemplazo de Gemini CLI desde junio de 2026 (comando `agy`).
+    // Reemplazo de Gemini CLI (comando `agy`).
     AgentDef { id: "antigravity", label: "Antigravity", programs: &["agy"], default_args: &[] },
-    AgentDef { id: "gemini", label: "Gemini CLI", programs: &["gemini"], default_args: &[] },
     AgentDef { id: "copilot", label: "GitHub Copilot", programs: &["copilot"], default_args: &[] },
     AgentDef { id: "cursor", label: "Cursor Agent", programs: &["cursor-agent"], default_args: &[] },
-    AgentDef { id: "opencode", label: "opencode", programs: &["opencode"], default_args: &[] },
-    AgentDef { id: "qwen", label: "Qwen Code", programs: &["qwen"], default_args: &[] },
-    AgentDef { id: "aider", label: "Aider", programs: &["aider"], default_args: &[] },
     #[cfg(windows)]
     AgentDef { id: "shell", label: "PowerShell", programs: &["pwsh", "powershell"], default_args: &["-NoLogo"] },
     #[cfg(windows)]
