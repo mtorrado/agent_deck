@@ -8,7 +8,13 @@
 //!    cuando el programa hizo sonar la campana / mandó una notificación OSC.
 //!  - La salida que llega justo después de una tecla se considera eco y no cuenta.
 
-use crate::{agents, claude::ClaudeVersion, hooks, scanner::Scanner};
+use crate::{
+    agents,
+    claude::ClaudeVersion,
+    hooks,
+    scanner::Scanner,
+    util::{self, err},
+};
 use base64::Engine;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
@@ -80,10 +86,6 @@ struct ExitEvent<'a> {
     code: Option<u32>,
 }
 
-fn err<E: std::fmt::Display>(e: E) -> String {
-    e.to_string()
-}
-
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn create_session(
@@ -128,7 +130,7 @@ pub fn create_session(
             cmd.cwd(dir);
         }
         None => {
-            if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+            if let Some(home) = util::home_dir() {
                 cmd.cwd(home);
             }
         }

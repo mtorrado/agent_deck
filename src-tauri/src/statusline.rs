@@ -6,7 +6,7 @@
 //! `statusLine` tapa al que tenga configurado el usuario, corre el original con el
 //! mismo JSON y devuelve su salida.
 
-use crate::agents;
+use crate::{agents, util};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -108,8 +108,7 @@ fn config_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
         return Some(dir.into());
     }
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    Some(PathBuf::from(home).join(".claude"))
+    Some(util::home_dir()?.join(".claude"))
 }
 
 /// El `statusLine` que Claude Code usaría sin AgentDeck: el del proyecto (local y
@@ -171,13 +170,7 @@ fn run_original(command: &str, input: &str, project: Option<&Path>) -> i32 {
         c.args(["-c", command]);
         c
     };
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // Somos una app sin consola: sin esto cada refresco abriría una ventana.
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    util::no_window(&mut cmd);
     if let Some(dir) = project.filter(|d| d.is_dir()) {
         cmd.current_dir(dir);
     }

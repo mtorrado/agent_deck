@@ -54,6 +54,12 @@ jobs:
 
       - run: npm ci
 
+      # Los tests compilan la app, que necesita el frontend ya generado.
+      - run: npm run build
+
+      - name: Tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
       - run: npm run tauri build -- ${{ matrix.tauri-args }}
 
       - uses: actions/upload-artifact@v7

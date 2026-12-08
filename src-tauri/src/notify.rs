@@ -11,10 +11,6 @@ use tauri_winrt_notification::{Duration, IconCrop, Sound, Toast};
 #[cfg(windows)]
 use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
-/// AppUserModelID con el que Windows identifica al emisor del toast.
-/// Coincide con el `identifier` de tauri.conf.json (el que usa el instalador).
-#[cfg(windows)]
-const APP_ID: &str = "dev.agentdeck.app";
 #[cfg(windows)]
 const ICON_PNG: &[u8] = include_bytes!("../icons/128x128.png");
 
@@ -25,6 +21,8 @@ fn icon_path(app: &AppHandle) -> Option<PathBuf> {
 
 /// Registra el AppUserModelID en HKCU para que los toasts muestren "AgentDeck"
 /// con su ícono aunque la app no esté instalada (sin acceso directo en el menú Inicio).
+/// El ID es el `identifier` de la app: el que usa el instalador, y uno propio en los
+/// builds de desarrollo, para que no pisen el registro de la app instalada.
 #[cfg(windows)]
 pub fn register(app: &AppHandle) {
     let icon = icon_path(app);
@@ -34,7 +32,7 @@ pub fn register(app: &AppHandle) {
         }
         let _ = std::fs::write(path, ICON_PNG);
     }
-    let key_path = format!(r"Software\Classes\AppUserModelId\{APP_ID}");
+    let key_path = format!(r"Software\Classes\AppUserModelId\{}", app.config().identifier);
     if let Ok((key, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(key_path) {
         let _ = key.set_value("DisplayName", &"AgentDeck");
         if let Some(path) = icon {
@@ -48,7 +46,7 @@ pub fn register(app: &AppHandle) {
 #[cfg(windows)]
 #[tauri::command]
 pub fn notify(app: AppHandle, id: String, title: String, body: String) -> Result<(), String> {
-    let mut toast = Toast::new(APP_ID)
+    let mut toast = Toast::new(&app.config().identifier)
         .title(&title)
         .text1(&body)
         .sound(Some(Sound::Default))

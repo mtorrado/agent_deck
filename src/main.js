@@ -370,6 +370,17 @@ function createGroup({ name, color, collapsed = false } = {}) {
   return g;
 }
 
+/** Campo de edición en línea: Enter o salir del campo confirman, Esc cancela. */
+function bindInlineInput(input, finish) {
+  input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+
 function startGroupRename(g) {
   if (g.renaming) return;
   if (sidebarCollapsed) setSidebarCollapsed(false);
@@ -386,13 +397,7 @@ function startGroupRename(g) {
     updateGroup(g);
     saveState();
   };
-  input.addEventListener("click", (e) => e.stopPropagation());
-  input.addEventListener("keydown", (e) => {
-    e.stopPropagation();
-    if (e.key === "Enter") finish(true);
-    else if (e.key === "Escape") finish(false);
-  });
-  input.addEventListener("blur", () => finish(true));
+  bindInlineInput(input, finish);
 }
 
 function toggleGroup(g) {
@@ -629,13 +634,7 @@ function startRename(id) {
     saveState();
     if (id === activeId) s.term?.focus();
   };
-  input.addEventListener("click", (e) => e.stopPropagation());
-  input.addEventListener("keydown", (e) => {
-    e.stopPropagation();
-    if (e.key === "Enter") finish(true);
-    else if (e.key === "Escape") finish(false);
-  });
-  input.addEventListener("blur", () => finish(true));
+  bindInlineInput(input, finish);
 }
 
 // ───────────────────────── Vista en columnas ─────────────────────────
@@ -1164,12 +1163,7 @@ function newEntryRow(depth) {
     await refreshFiles();
     renderFiles();
   };
-  input.addEventListener("keydown", (e) => {
-    e.stopPropagation();
-    if (e.key === "Enter") finish(true);
-    else if (e.key === "Escape") finish(false);
-  });
-  input.addEventListener("blur", () => finish(true));
+  bindInlineInput(input, finish);
   return indent(h("div", { className: "file-row file-new" }, h("span", { className: "file-chev" }), icon, input), depth);
 }
 
@@ -1253,11 +1247,14 @@ function addSession(def, { start = true, group = root } = {}) {
     name: def.name || agentLabel(def.agent),
     title: "", status: "saved", attention: false, renaming: false, code: null,
     // hooked: llegan hooks de Claude Code; wait: por qué espera (ver raiseAttention).
-    hooked: false, wait: null, pendingPermission: null,
+    // waitDetail / waitAt: detalle y momento del último aviso (ver raiseAttention).
+    hooked: false, wait: null, waitDetail: "", waitAt: 0, pendingPermission: null,
     // context: porcentaje de contexto usado (lo informa el statusLine de Claude), o null.
     context: null,
     // model: el que informa Claude; modelChoice: alias elegido en el combo (se guarda).
-    model: "", modelChoice: def.modelChoice || "", prompt: emptyPrompt(), modelChips: [],
+    model: "", modelChoice: def.modelChoice || "", modelSwitching: false, prompt: emptyPrompt(), modelChips: [],
+    // ephemeral: pestaña de un solo uso, que no se guarda (p. ej. la de `claude update`).
+    ephemeral: false,
     term: null, fit: null, pane: null, resumed: false, startedAt: 0,
   };
   s.tabEl = buildTab(s);
@@ -1423,7 +1420,7 @@ function startSession(s, resume) {
     if (e.ctrlKey && key === "v") return false;
     // Atajos globales de la app.
     if (e.ctrlKey && e.key === "Tab") return false;
-    if (e.ctrlKey && e.shiftKey && (key === "t" || key === "b" || key === "e")) return false;
+    if (e.ctrlKey && e.shiftKey && ["t", "b", "e", "m"].includes(key)) return false;
     if (e.key === "F2") return false;
     return true;
   });

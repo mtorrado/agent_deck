@@ -1,6 +1,7 @@
 //! Panel de archivos: listar una carpeta, crear archivos y carpetas, y copiar lo
 //! que se suelta desde el explorador del sistema.
 
+use crate::util::{self, err};
 use serde::Serialize;
 use std::{
     collections::HashSet,
@@ -19,10 +20,6 @@ pub struct Entry {
     is_dir: bool,
     /// Ignorado por git (`node_modules`, `target`…): el panel lo muestra atenuado.
     ignored: bool,
-}
-
-fn err<E: std::fmt::Display>(e: E) -> String {
-    e.to_string()
 }
 
 /// Contenido de una carpeta: primero las subcarpetas, después los archivos, por nombre.
@@ -73,12 +70,7 @@ fn git_ignored(dir: &Path, entries: &[Entry]) -> HashSet<String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        // CREATE_NO_WINDOW: sin esto parpadea una consola en cada consulta.
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    util::no_window(&mut cmd);
     let Ok(mut child) = cmd.spawn() else {
         return HashSet::new();
     };
@@ -160,14 +152,17 @@ fn free_target(dir: &Path, name: &str) -> PathBuf {
         .expect("siempre hay un nombre libre")
 }
 
+/// Copia un archivo o una carpeta entera. Dentro de una carpeta, los enlaces a otras
+/// carpetas no se siguen: uno que apunte hacia arriba haría una copia sin fin.
 fn copy_recursive(src: &Path, dest: &Path) -> std::io::Result<()> {
-    if fs::metadata(src)?.is_dir() {
+    let kind = fs::symlink_metadata(src)?.file_type();
+    if kind.is_dir() {
         fs::create_dir(dest)?;
         for item in fs::read_dir(src)? {
             let item = item?;
             copy_recursive(&item.path(), &dest.join(item.file_name()))?;
         }
-    } else {
+    } else if !(kind.is_symlink() && fs::metadata(src).is_ok_and(|m| m.is_dir())) {
         fs::copy(src, dest)?;
     }
     Ok(())
@@ -201,6 +196,16 @@ pub fn copy_into(sources: Vec<String>, dest_dir: String) -> Result<Vec<String>, 
         created.push(target.to_string_lossy().into_owned());
     }
     Ok(created)
+}
+
+/// Carpeta para una sesión nueva a partir de algo soltado en la barra lateral:
+/// la carpeta misma, o la que contiene al archivo. `None` si la ruta no existe.
+#[tauri::command]
+pub fn folder_of(path: String) -> Option<String> {
+    let p = Path::new(&path);
+    let meta = fs::metadata(p).ok()?;
+    let dir = if meta.is_dir() { p } else { p.parent()? };
+    Some(dir.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]
@@ -262,6 +267,24 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn copy_does_not_follow_folder_links() {
+        let dir = scratch("links");
+        let src = dir.join("origen");
+        let dest = dir.join("destino");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        // Un enlace a la propia carpeta: seguirlo no terminaría nunca.
+        std::os::unix::fs::symlink(&src, src.join("bucle")).unwrap();
+        let s = |p: PathBuf| p.to_string_lossy().into_owned();
+        copy_into(vec![s(src.clone())], s(dest.clone())).unwrap();
+        assert!(dest.join("origen").join("a.txt").is_file());
+        assert!(!dest.join("origen").join("bucle").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn list_puts_folders_first_and_hides_git() {
         let dir = scratch("list");
@@ -277,14 +300,4 @@ mod tests {
         assert_eq!(names, ["zeta", "Alfa.txt", "beta.txt"]);
         fs::remove_dir_all(dir).unwrap();
     }
-}
-
-/// Carpeta para una sesión nueva a partir de algo soltado en la barra lateral:
-/// la carpeta misma, o la que contiene al archivo. `None` si la ruta no existe.
-#[tauri::command]
-pub fn folder_of(path: String) -> Option<String> {
-    let p = Path::new(&path);
-    let meta = fs::metadata(p).ok()?;
-    let dir = if meta.is_dir() { p } else { p.parent()? };
-    Some(dir.to_string_lossy().into_owned())
 }

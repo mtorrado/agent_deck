@@ -3,7 +3,7 @@
 //! La instalada decide qué hooks se registran (los eventos nuevos solo en versiones
 //! que los conocen). La publicada permite ofrecer la actualización con `claude update`.
 
-use crate::agents;
+use crate::{agents, util};
 use serde::Serialize;
 use std::{
     process::{Command, Stdio},
@@ -64,12 +64,7 @@ fn latest() -> Option<String> {
 fn run_quiet(program: &str, args: &[String], timeout: Duration) -> Option<String> {
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    util::no_window(&mut cmd);
     let child = cmd.spawn().ok()?;
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {

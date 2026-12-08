@@ -7,6 +7,7 @@ mod pty;
 mod scanner;
 mod shell;
 mod statusline;
+mod util;
 
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
@@ -23,9 +24,7 @@ fn request_attention(window: tauri::WebviewWindow) {
 
 #[tauri::command]
 fn home_dir() -> Option<String> {
-    std::env::var("USERPROFILE")
-        .or_else(|_| std::env::var("HOME"))
-        .ok()
+    util::home_dir().map(|home| home.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
