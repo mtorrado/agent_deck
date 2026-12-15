@@ -733,6 +733,7 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; }
 .sidebar-collapsed .group-list::after { display: none; }
 .sidebar-collapsed .sidebar-foot { align-items: center; padding: 8px 6px; }
 .sidebar-collapsed .theme-switch, .sidebar-collapsed .hints { display: none; }
+.sidebar-collapsed .foot-row { flex-direction: column; }
 .sidebar-collapsed .icon-toggle { width: 34px; height: 30px; }
 
 /* ───────── Botón flotante "Abrir carpeta" ───────── */

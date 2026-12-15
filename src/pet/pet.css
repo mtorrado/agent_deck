@@ -1,0 +1,265 @@
+/* Ventana de la mascota: todo flota sobre un fondo transparente. Los colores son los
+   de la app (ver style.css). */
+
+:root {
+  --panel: #16181d;
+  --panel-3: #262a33;
+  --line: #2a2e38;
+  --text: #e3e6ec;
+  --muted: #8b92a1;
+  --accent: #6ea8fe;
+  --attention: #f5a524;
+  --ok: #3fb68b;
+  --urgent: #f0616d;
+  --idle: #4a5060;
+  --shadow: rgb(0 0 0 / 0.5);
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --panel: #f3f4f7;
+  --panel-3: #dcdfe6;
+  --line: #cdd1da;
+  --text: #1c1f26;
+  --muted: #5f6878;
+  --accent: #2563d8;
+  --attention: #b35c00;
+  --urgent: #c62f3b;
+  --idle: #a3a9b6;
+  --shadow: rgb(20 30 50 / 0.22);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+  color: var(--text);
+  font: 12px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  user-select: none;
+}
+
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; }
+
+/* La figura se achica hacia la esquina de abajo a la izquierda de la ventana (--s es
+   el tamaño elegido, de 0 a 1); todo lo que se ubica respecto de ella lo sigue. */
+#stage {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: calc(100% * var(--s));
+  height: calc(100% * var(--s));
+  cursor: grab;
+}
+#stage.dragging { cursor: grabbing; }
+
+/* ───────── Globo: las sesiones que te esperan (o todas, al pasar el mouse) ───────── */
+
+/* El globo crece hacia arriba desde la altura del yelmo, a la derecha de la figura. */
+#bubble-slot {
+  position: absolute;
+  left: calc(138px * var(--s));
+  right: 6px;
+  top: 6px;
+  bottom: calc(202px * var(--s));
+  display: flex;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+/* El patito es más bajo: el globo y los botones bajan con él. */
+[data-pet="patito"] #bubble-slot { bottom: calc(160px * var(--s)); }
+
+#bubble {
+  position: relative;
+  width: 100%;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 4px 14px var(--shadow);
+  pointer-events: auto;
+  animation: pop 0.16s ease-out;
+}
+#bubble::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+  background: var(--panel);
+  transform: rotate(45deg) skew(12deg, 12deg);
+}
+#bubble.ready { border-color: color-mix(in srgb, var(--attention) 60%, var(--line)); }
+#bubble.ready::after { border-color: color-mix(in srgb, var(--attention) 60%, var(--line)); }
+#bubble.urgent { border-color: var(--urgent); }
+#bubble.urgent::after { border-color: var(--urgent); }
+
+@keyframes pop {
+  from { opacity: 0; transform: translateY(4px) scale(0.96); }
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr);
+  column-gap: 7px;
+  align-items: center;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.row:hover { background: var(--panel-3); }
+.row .dot {
+  grid-row: span 2;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--idle);
+}
+.row .name, .row .text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.row .name { font-weight: 600; }
+.row .text { color: var(--muted); font-size: 11px; }
+.row[data-state="working"] .dot { background: var(--ok); }
+.row[data-state="ready"] .dot { background: var(--attention); }
+.row[data-state="ready"] .text { color: var(--attention); }
+.row[data-state="urgent"] .dot { background: var(--urgent); animation: pulse 1s ease-out infinite; }
+.row[data-state="urgent"] .text { color: var(--urgent); font-weight: 600; }
+
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--urgent) 75%, transparent); }
+  100% { box-shadow: 0 0 0 6px transparent; }
+}
+
+.more, .none { padding: 3px 6px; color: var(--muted); font-size: 11px; }
+
+/* ───────── Resumen bajo los pies ───────── */
+
+/* Centrado bajo la figura; si no entra, crece hacia la derecha en vez de cortarse. */
+#chip-slot {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  width: calc(210px * var(--s) - 8px);
+  display: flex;
+  justify-content: safe center;
+  pointer-events: none;
+}
+#chip {
+  flex: none;
+  pointer-events: auto;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  box-shadow: 0 2px 8px var(--shadow);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#chip b { font-weight: 600; color: var(--text); }
+#chip .wait { color: var(--attention); }
+#chip .wait.urgent { color: var(--urgent); }
+
+/* ───────── Cerrar y tamaño (aparecen al pasar el mouse) ───────── */
+
+/* Dos botones en columna, arriba a la derecha de la figura y bajo el globo: ahí no la
+   tapan. Las tres opciones de tamaño se despliegan debajo al apretar el segundo. */
+#tools {
+  position: absolute;
+  left: calc(204px * var(--s));
+  top: calc(100% - 190px * var(--s));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+[data-pet="programador"] #tools { left: calc(272px * var(--s)); }
+[data-pet="patito"] #tools { top: calc(100% - 148px * var(--s)); }
+
+#hide, #size {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--panel);
+  box-shadow: 0 2px 8px var(--shadow);
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+#hide:hover, #size:hover { color: var(--text); }
+#size[aria-expanded="true"] { color: var(--accent); }
+
+/* Tres puntos, de chico a grande. */
+#sizes {
+  display: flex;
+  flex-direction: column;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  box-shadow: 0 2px 8px var(--shadow);
+}
+#sizes button {
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  margin: 1px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+#sizes button:hover { color: var(--text); }
+#sizes button.on { color: var(--accent); }
+#sizes i { border-radius: 50%; background: currentColor; }
+#sizes [data-size="chico"] i { width: 4px; height: 4px; }
+#sizes [data-size="mediano"] i { width: 7px; height: 7px; }
+#sizes [data-size="grande"] i { width: 10px; height: 10px; }
+
+/* ───────── Dormido ───────── */
+
+#zzz {
+  position: absolute;
+  left: 112px;
+  top: 172px;
+  pointer-events: none;
+  color: var(--accent);
+  font-weight: 700;
+  text-shadow: 0 1px 3px var(--shadow);
+}
+#zzz span {
+  position: absolute;
+  opacity: 0;
+  animation: zzz 3.6s linear infinite;
+}
+#zzz span:nth-child(2) { animation-delay: 1.2s; }
+#zzz span:nth-child(3) { animation-delay: 2.4s; }
+
+@keyframes zzz {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.7); }
+  20% { opacity: 0.9; }
+  100% { opacity: 0; transform: translate(26px, -46px) scale(1.5); }
+}

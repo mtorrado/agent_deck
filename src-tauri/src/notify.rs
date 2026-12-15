@@ -57,11 +57,7 @@ pub fn notify(app: AppHandle, id: String, title: String, body: String) -> Result
     let handle = app.clone();
     toast
         .on_activated(move |_action| {
-            if let Some(window) = handle.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            crate::util::show_main(&handle);
             let _ = handle.emit("focus-session", &id);
             Ok(())
         })

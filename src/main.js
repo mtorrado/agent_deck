@@ -8,12 +8,13 @@ import "@fontsource/jetbrains-mono/400-italic.css";
 import "@fontsource/jetbrains-mono/700.css";
 import "@fontsource/jetbrains-mono/700-italic.css";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow, currentMonitor } from "@tauri-apps/api/window";
 import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as pickFolder, ask } from "@tauri-apps/plugin-dialog";
 import { logoEl } from "./agents.js";
+import { PET_KINDS, petKind } from "./pet/kinds.js";
 
 const $ = (sel) => document.querySelector(sel);
 const tabsEl = $("#tabs");
@@ -96,6 +97,7 @@ function applyTheme() {
     btn.classList.toggle("on", on);
     btn.setAttribute("aria-checked", String(on));
   }
+  schedulePetSync();
 }
 
 function setThemeMode(mode) {
@@ -503,6 +505,7 @@ function updateWaitingPill() {
   waitingPill.hidden = n === 0;
   waitingPill.textContent = n === 1 ? "1 esperando" : `${n} esperando`;
   scheduleMiniSync();
+  schedulePetSync();
 }
 
 function buildTab(s) {
@@ -2281,18 +2284,20 @@ function miniSync() {
   renderMiniBar(sessions.get(activeId), queue);
 }
 
+/** Qué está pasando en la sesión, en una línea (barra del modo mini y mascota). */
+function statusText(s) {
+  if (miniRank(s) !== null || (s.status === "waiting" && s.wait)) {
+    const status = WAIT_LABEL[s.wait] ?? "Esperando tu respuesta";
+    return s.waitDetail && s.wait !== "done" ? `${status}: ${s.waitDetail}` : status;
+  }
+  return s.status === "working" ? (s.title || "Trabajando…") : STATUS_LABEL[s.status] ?? "";
+}
+
 function renderMiniBar(s, queue) {
-  const rank = s ? miniRank(s) : null;
-  miniBar.classList.toggle("urgent", rank === 0);
+  miniBar.classList.toggle("urgent", !!s && miniRank(s) === 0);
   $("#mini-logo").replaceChildren(s ? logoEl(s.agent) : "");
   $("#mini-name").textContent = s?.name ?? "Sin sesiones en curso";
-  let status = "";
-  if (s && (rank !== null || (s.status === "waiting" && s.wait))) {
-    status = WAIT_LABEL[s.wait] ?? "Esperando tu respuesta";
-    if (s.waitDetail && s.wait !== "done") status += `: ${s.waitDetail}`;
-  } else if (s) {
-    status = s.status === "working" ? (s.title || "Trabajando…") : STATUS_LABEL[s.status] ?? "";
-  }
+  const status = s ? statusText(s) : "";
   $("#mini-status").textContent = status;
   $("#mini-status").title = status;
   // Modelo de Claude, solo informativo: en modo mini no se cambia.
@@ -2449,6 +2454,85 @@ miniBar.addEventListener("dblclick", (e) => {
   if (!e.target.closest("button")) toggleMini();
 });
 
+// ───────────────────── Mascota ─────────────────────
+// Una figura animada en su propia ventana, siempre encima, que muestra qué hacen las
+// sesiones aunque AgentDeck esté tapado o minimizado (ver src/pet). Acá solo se la
+// prende o apaga y se le manda el estado; ella decide cómo mostrarlo.
+
+const petBtn = $("#pet-toggle");
+let petOn = store.get("pet", "0") === "1";
+let petSyncQueued = false;
+
+function setPet(on) {
+  petOn = on;
+  store.set("pet", on ? "1" : "0");
+  petBtn.classList.toggle("on", on);
+  petBtn.setAttribute("aria-pressed", String(on));
+  petBtn.title = on ? "Mascota: cambiarla o cerrarla" : "Elegir una mascota";
+  invoke("set_pet", { on }).catch((err) => console.error("mascota:", err));
+}
+
+/** Las sesiones en curso, de la que más te necesita a la que menos. */
+function petState() {
+  const queue = miniQueue();
+  const rest = flatIds().map((id) => sessions.get(id)).filter((s) => isRunning(s) && !queue.includes(s));
+  return {
+    theme: resolvedTheme,
+    sessions: [...queue, ...rest].map((s) => {
+      const rank = miniRank(s);
+      const state = rank === 0 ? "urgent" : rank === 1 ? "ready" : s.status === "working" ? "working" : "idle";
+      return { id: s.id, name: s.name, state, text: statusText(s) };
+    }),
+  };
+}
+
+function schedulePetSync() {
+  if (!petOn || petSyncQueued) return;
+  petSyncQueued = true;
+  queueMicrotask(() => {
+    petSyncQueued = false;
+    emitTo("pet", "pet-state", petState()).catch(() => {});
+  });
+}
+
+/** Elige qué mascota se muestra (y la prende si estaba apagada). */
+function pickPet(id) {
+  store.set("petKind", petKind(id).id);
+  // Si ya está abierta, se recarga con la nueva; si no, la lee al abrirse.
+  emitTo("pet", "pet-kind", petKind(id).id).catch(() => {});
+  if (!petOn) setPet(true);
+}
+
+/** El selector: se elige la mascota antes de abrirla (o se cambia la que está). */
+function showPetMenu(x, y) {
+  const current = petOn ? petKind(store.get("petKind")).id : null;
+  showMenu(x, y, [
+    { header: "Mascota" },
+    ...PET_KINDS.map((kind) => ({
+      label: kind.label,
+      color: kind.id === current ? "var(--accent)" : "transparent",
+      action: () => pickPet(kind.id),
+    })),
+    ...(petOn ? [{ separator: true }, { label: "Cerrar mascota", action: () => setPet(false) }] : []),
+  ]);
+}
+
+// El click siempre abre el selector; con una prendida, ahí mismo se la cierra.
+petBtn.addEventListener("click", () => {
+  const box = petBtn.getBoundingClientRect();
+  showPetMenu(box.left, box.top);
+  // Encima del botón, no tapándolo.
+  menu.style.top = `${Math.max(4, box.top - menu.offsetHeight - 4)}px`;
+});
+petBtn.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  showPetMenu(e.clientX, e.clientY);
+});
+// La ventana de la mascota terminó de cargar y pide el estado actual.
+listen("pet-ready", schedulePetSync);
+// Se la ocultó desde su propia ventana.
+listen("pet-hide", () => setPet(false));
+
 // ───────────────────── Diálogo "Nueva sesión" ─────────────────────
 
 const dialog = $("#new-dialog");
@@ -2572,6 +2656,7 @@ for (const btn of document.querySelectorAll("[data-theme-opt]")) {
 setThemeMode(store.get("theme", "system"));
 applyZoom(savedZoom());
 renderNotifyToggle();
+setPet(petOn);
 setFilesOpen(filesOpen);
 
 init();

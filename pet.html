@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AgentDeck · Mascota</title>
+    <link rel="stylesheet" href="/src/pet/pet.css" />
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div id="zzz" aria-hidden="true" hidden><span>z</span><span>z</span><span>z</span></div>
+    <div id="bubble-slot"><div id="bubble" role="status" hidden></div></div>
+    <div id="chip-slot"><button id="chip" type="button" hidden></button></div>
+    <div id="tools" hidden>
+      <button id="hide" type="button" title="Cerrar la mascota" aria-label="Cerrar la mascota">×</button>
+      <button id="size" type="button" title="Tamaño" aria-label="Tamaño de la mascota" aria-expanded="false">
+        <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M7 1.5h3.5V5M5 10.5H1.5V7M10.5 1.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div id="sizes" role="group" aria-label="Tamaño de la mascota" hidden>
+        <button type="button" data-size="chico" title="Chico" aria-label="Chico"><i></i></button>
+        <button type="button" data-size="mediano" title="Mediano" aria-label="Mediano"><i></i></button>
+        <button type="button" data-size="grande" title="Grande" aria-label="Grande"><i></i></button>
+      </div>
+    </div>
+    <script type="module" src="/src/pet/pet.js"></script>
+  </body>
+</html>

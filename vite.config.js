@@ -10,5 +10,7 @@ export default defineConfig({
   build: {
     target: "esnext",
     outDir: "dist",
+    // Dos páginas: la app y la ventana de la mascota.
+    rolldownOptions: { input: ["index.html", "pet.html"] },
   },
 });

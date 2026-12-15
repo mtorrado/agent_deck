@@ -3,6 +3,7 @@ mod claude;
 mod files;
 mod hooks;
 mod notify;
+mod pet;
 mod pty;
 mod scanner;
 mod shell;
@@ -58,11 +59,7 @@ pub fn run() {
     if !allow_multi {
         // Debe ir primero: si ya hay una instancia, esta le pasa el pedido y termina.
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            util::show_main(app);
             if let Some(dir) = shell::here_dir(&argv, Some(cwd)) {
                 let _ = app.emit("open-request", dir);
             }
@@ -75,6 +72,14 @@ pub fn run() {
         .manage(pty::Sessions::default())
         .manage(LaunchDir(Mutex::new(launch_dir_arg)))
         .manage(claude::ClaudeVersion::default())
+        .manage(pet::Pet::default())
+        .on_window_event(|window, event| {
+            // Sin la ventana principal la mascota no tiene nada que mostrar, y como es
+            // una ventana más, dejaría la app abierta.
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                pet::close(window.app_handle());
+            }
+        })
         .setup(|app| {
             notify::register(app.handle());
             app.manage(hooks::start(app.handle()));
@@ -104,6 +109,9 @@ pub fn run() {
             home_dir,
             launch_dir,
             notify::notify,
+            pet::set_pet,
+            pet::pet_regions,
+            pet::pet_focus,
             shell::open_folder,
             shell::open_path,
             shell::open_url,

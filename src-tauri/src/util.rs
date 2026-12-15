@@ -2,6 +2,17 @@
 
 use std::{path::PathBuf, process::Command};
 
+use tauri::{AppHandle, Manager};
+
+/// Trae la ventana principal al frente (aunque esté minimizada u oculta).
+pub fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 /// Convierte un error en el texto que se le muestra al usuario.
 pub fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
