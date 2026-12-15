@@ -71,8 +71,9 @@ button { font: inherit; color: inherit; }
   pointer-events: none;
 }
 
-/* El patito es más bajo: el globo y los botones bajan con él. */
+/* El patito y el cubo son más bajos: el globo y los botones bajan con ellos. */
 [data-pet="patito"] #bubble-slot { bottom: calc(160px * var(--s)); }
+[data-pet="cubo"] #bubble-slot { bottom: calc(180px * var(--s)); }
 
 #bubble {
   position: relative;
@@ -190,7 +191,7 @@ button { font: inherit; color: inherit; }
   gap: 4px;
 }
 [data-pet="programador"] #tools { left: calc(272px * var(--s)); }
-[data-pet="patito"] #tools { top: calc(100% - 148px * var(--s)); }
+[data-pet="patito"] #tools, [data-pet="cubo"] #tools { top: calc(100% - 148px * var(--s)); }
 
 #hide, #size {
   display: grid;

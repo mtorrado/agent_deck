@@ -4,6 +4,7 @@ export const PET_KINDS = [
   { id: "programador", label: "Developer" },
   { id: "templario", label: "Knight" },
   { id: "patito", label: "Rubber Duck" },
+  { id: "cubo", label: "Rubik Cube" },
 ];
 
 /** La mascota elegida (`id` guardado), o la primera si no vale. */
