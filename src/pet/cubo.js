@@ -1,5 +1,5 @@
 // Cubo: la cuarta mascota. Un cubo de 3×3 con cara que se resuelve y se vuelve a
-// mezclar mientras las sesiones trabajan. Cumple el mismo contrato que las otras (ver
+// mezclar mientras las sesiones trabajan, y ronca cuando no hay ninguna. Cumple el mismo contrato que las otras (ver
 // templario.js), sin clips: los giros y los gestos pasan en `userData.tick`.
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
@@ -36,6 +36,29 @@ export function crearCubo(T) {
   const smile=group(face);smile.position.set(0,-.588,.07);
   const arc=new T.CatmullRomCurve3([[-.265,.042,0],[-.148,-.06,0],[0,-.095,0],[.148,-.06,0],[.265,.042,0]].map(coords=>new T.Vector3(...coords)));
   mesh(smile,new T.TubeGeometry(arc,36,.043,12,false),black);for(const sign of [-1,1])oval(smile,black,sign*.265,.042,0,.043,.043,.043);
+
+  // La cara de dormido, que reemplaza a la otra: párpados cerrados, la boca abierta
+  // roncando, un hilo de baba que crece y gotea, y tres "Z" que suben flotando.
+  const dormida=group(toy);dormida.position.z=1.567;dormida.visible=false;
+  function stroke(parent,material,radius,points){const path=new T.CatmullRomCurve3(points.map(coords=>new T.Vector3(...coords)));mesh(parent,new T.TubeGeometry(path,36,radius,12,false),material);for(const point of [points[0],points.at(-1)])oval(parent,material,...point,radius,radius,radius)}
+  const lids=[];
+  for(const sign of [-1,1]){
+   const lid=group(dormida);lid.position.set(sign*.477,.102,0);lids.push(lid);
+   oval(lid,shell,0,0,0,.415,.292,.114);oval(lid,white,0,.006,.029,.382,.253,.117);
+   stroke(lid,black,.042,[[-.302,.031,.109],[-.156,-.071,.14],[0,-.101,.145],[.156,-.071,.14],[.302,.031,.109]]);
+   stroke(lid,black,.031,[[sign*.265,-.003,.108],[sign*.348,.019,.09],[sign*.409,.085,.056]]);
+   stroke(lid,shell,.041,[[-.189,.414,.016],[0,.45,.019],[.178,.407,.016]]);
+  }
+  const lips=group(dormida);lips.position.set(.02,-.564,.022);
+  oval(lips,black,0,0,.015,.292,.236,.087);oval(lips,plastic(0x4b1025,.66),0,0,.056,.247,.191,.061);oval(lips,plastic(0xff7785),-.02,-.11,.106,.157,.066,.029);
+  const water=plastic(0x54dafa,.15);water.clearcoat=.9;water.transparent=true;water.opacity=.89;
+  const pool=oval(dormida,water,.189,-.689,.155,.153,.089,.1);
+  const stream=oval(dormida,water,.239,-.9,.18,.066,.3,.058),drop=group(dormida);oval(drop,water,0,0,0,.116,.147,.103);oval(drop,shine,-.035,.021,.097,.021,.051,.012);oval(drop,shine,.011,-.064,.096,.016,.016,.009);
+  const letters=[];
+  for(let index=0;index<3;index++){
+   const canvas=document.createElement('canvas');canvas.width=canvas.height=192;const ctx=canvas.getContext('2d');ctx.textAlign='center';ctx.lineJoin='round';ctx.font='bold 148px Arial';ctx.lineWidth=16;ctx.strokeStyle='#192b53';ctx.fillStyle='#c8f4ff';ctx.strokeText('Z',96,148);ctx.fillText('Z',96,148);
+   const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;const letter=new T.Sprite(new T.SpriteMaterial({map,transparent:true,depthWrite:false}));tilt.add(letter);letters.push(letter)
+  }
 
   // Los giros. La secuencia es un ciclo de 28: 14 que lo resuelven y 14 que lo vuelven a
   // mezclar. `cursor` dice por dónde va (14 = resuelto) y puede avanzar o retroceder;
@@ -99,18 +122,34 @@ export function crearCubo(T) {
     base.position.y=.9*festeja*abs(sin(time*5))+.35*alerta*abs(sin(time*9));
     const alto=1+.08*festeja*sin(time*10+1.2)+.05*alerta*sin(time*18)+.02*duerme*sin(time*1.4);
     base.scale.set(1/sqrt(alto),alto,1/sqrt(alto));
-    tilt.position.y=ALTO+.1*sin(time*1.8)*(.3+.7*despierto);
-    toy.rotation.z=.032*sin(time*1.45)*despierto+.105*festeja*sin(time*9)+.05*alerta*sin(time*19);
-    toy.rotation.y=.058*sin(time*.72)*despierto+.12*alerta*sin(time*22);
-    toy.rotation.x=.12*duerme;
+    // Dormido se apoya, se ladea y respira hondo.
+    const phase=time*PI/2.4,breath=sin(phase);
+    tilt.position.y=ALTO+.1*sin(time*1.8)*despierto+(-.115+.06*breath)*duerme;
+    toy.rotation.x=(.042+.024*breath)*duerme;
+    toy.rotation.y=.058*sin(time*.72)*despierto+.12*alerta*sin(time*22)+.022*sin(phase)*duerme;
+    toy.rotation.z=.032*sin(time*1.45)*despierto+.105*festeja*sin(time*9)+.05*alerta*sin(time*19)+(-.135+.025*cos(phase))*duerme;
+    // Al dormirse cierra los ojos y, ya cerrados, pasa a la cara de dormido.
+    const dormido=duerme>.5;
+    face.visible=!dormido;dormida.visible=dormido;
+    for(const letter of letters)letter.visible=dormido;
+    if(dormido){
+      const progress=(time/4.8+.57)%1,fade=min(1,(duerme-.5)*4);
+      lips.scale.set(1-.072*breath,1+.158*breath,1);for(const lid of lids)lid.scale.y=.96+.04*breath;
+      const growth=min(1,progress/.82),fall=max(0,(progress-.82)/.18),length=.14+.72*growth*growth;
+      const stretch=length*(1-min(1,fall*5))+.084*min(1,fall*5);
+      stream.position.set(.216-.067*stretch,-.69-stretch*.5,.182+.022*stretch);stream.rotation.z=-.133;stream.scale.set(.078-.029*growth,stretch*.5+.037,.059);
+      drop.position.set(.216-.134*length-.101*fall*fall,-.69-length-.76*fall*fall,.184+.044*length+.046*fall*fall);
+      drop.scale.setScalar((.56+.55*growth)*(1-max(0,(fall-.41)/.59)));pool.scale.y=.089+.013*breath;
+      letters.forEach((letter,index)=>{const age=(time/4.8+index/3+.12)%1,size=.36+.45*age;letter.position.set(1.39+.71*age+.06*sin(age*6),1.39+1.11*age,.63);letter.scale.set(size,size,1);letter.material.opacity=fade*min(1,age*7,(1-age)*6);letter.material.rotation=.22*cos(age*6)});
+    }
     // La cara: sonríe más al festejar y se preocupa al avisar; la boca y los ojos se
     // corren cuando gira la capa que tienen debajo.
-    smile.scale.set(1+.25*festeja,(1+.68*festeja)*(1-1.9*alerta)*(1-.5*duerme),1);
+    smile.scale.set(1+.25*festeja,(1+.68*festeja)*(1-1.9*alerta),1);
     smile.position.z=.067+(axis==='y'&&layer===-1?.41*lift:0);
     const blink=Math.pow(max(0,cos(time*1.8+2.1)),105);
     for(const {sign,socket,pupil} of eyes){
       socket.position.z=axis==='x'&&sign===layer?.57*lift:0;
-      socket.scale.y=(1-.935*blink)*(1-.93*duerme)*(1+.15*alerta);
+      socket.scale.y=(1-.935*blink)*(1-.93*min(1,duerme*2))*(1+.15*alerta);
       pupil.position.x=-sign*.024+.044*sin(time*1.08)*despierto+lift*(axis==='x'?layer*.093:direction*.04);
       pupil.position.y=.016+.079*festeja+lift*(axis==='y'?layer*.105:.009);
     }

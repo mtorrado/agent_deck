@@ -28,12 +28,13 @@ const appWindow = IN_APP ? getCurrentWindow() : null;
 
 /**
  * Cada mascota: cómo se crea, la zona que ocupa en la ventana (en píxeles lógicos: la
- * que se puede agarrar) y dónde le salen las "z" cuando duerme. Medidas a tamaño grande.
+ * que se puede agarrar) y dónde le salen las "z" cuando duerme (`null` si el modelo
+ * trae las suyas). Medidas a tamaño grande.
  */
 const PETS = {
   templario: { create: crearTemplario, body: { x: 14, y: 124, width: 186, height: 232 }, zzz: { left: 112, top: 172 } },
   programador: { create: crearProgramador, body: { x: 10, y: 160, width: 284, height: 196 }, zzz: { left: 232, top: 150 } },
-  cubo: { create: crearCubo, body: { x: 30, y: 195, width: 160, height: 161 }, zzz: { left: 150, top: 190 } },
+  cubo: { create: crearCubo, body: { x: 30, y: 195, width: 160, height: 161 }, zzz: null },
   patito: { create: crearPatito, body: { x: 40, y: 205, width: 160, height: 151 }, zzz: { left: 80, top: 190 } },
 };
 const MAX_ROWS = 3;
@@ -78,6 +79,7 @@ function setSize(name) {
   for (const btn of sizes.children) btn.classList.toggle("on", btn.dataset.size === size);
   const { body, zzz: z } = PETS[kind];
   BODY = { ...scaled(body.x, body.y), width: body.width * scale, height: body.height * scale };
+  if (!z) return;
   const at = scaled(z.left, z.top);
   zzz.style.left = `${at.x}px`;
   zzz.style.top = `${at.y}px`;
@@ -145,7 +147,7 @@ function showMood(next) {
   shown = next;
   wanted = null;
   stage.setMood(next);
-  zzz.hidden = next !== "sleep";
+  zzz.hidden = next !== "sleep" || !PETS[kind].zzz;
 }
 
 function settleMood(next) {
