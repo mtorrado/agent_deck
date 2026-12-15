@@ -459,6 +459,8 @@ dialog .agent-grid { margin-bottom: 16px; }
 .icon-toggle:hover { color: var(--text); }
 .icon-toggle.on { color: var(--accent); }
 .icon-toggle.on .slash { display: none; }
+/* La huella: más grande y rellena, que en contorno fino no se distinguía. */
+#pet-toggle svg { width: 19px; height: 19px; fill: currentColor; stroke: none; }
 
 /* ───────── Grupos ───────── */
 
