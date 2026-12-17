@@ -52,27 +52,15 @@ pub fn list_agents() -> Vec<AgentInfo> {
 }
 
 /// Devuelve (programa, argumentos) listos para lanzar en el PTY.
-/// `custom` es la línea de comando completa cuando `agent == "custom"`.
-pub fn command_line(agent: &str, custom: Option<&str>) -> Result<(String, Vec<String>), String> {
-    let (path, args) = if agent == "custom" {
-        let mut parts = split_args(custom.unwrap_or_default());
-        if parts.is_empty() {
-            return Err("Falta el comando a ejecutar.".into());
-        }
-        let program = parts.remove(0);
-        let path = resolve(&program)
-            .ok_or_else(|| format!("No encontré «{program}» en el PATH."))?;
-        (path, parts)
-    } else {
-        let def = AGENTS
-            .iter()
-            .find(|a| a.id == agent)
-            .ok_or_else(|| format!("Agente desconocido: {agent}"))?;
-        let path = def.programs.iter().find_map(|p| resolve(p)).ok_or_else(|| {
-            format!("No encontré «{}» en el PATH. ¿Está instalado?", def.programs[0])
-        })?;
-        (path, def.default_args.iter().map(|s| s.to_string()).collect())
-    };
+pub fn command_line(agent: &str) -> Result<(String, Vec<String>), String> {
+    let def = AGENTS
+        .iter()
+        .find(|a| a.id == agent)
+        .ok_or_else(|| format!("Agente desconocido: {agent}"))?;
+    let path = def.programs.iter().find_map(|p| resolve(p)).ok_or_else(|| {
+        format!("No encontré «{}» en el PATH. ¿Está instalado?", def.programs[0])
+    })?;
+    let args: Vec<String> = def.default_args.iter().map(|s| s.to_string()).collect();
 
     // Los shims .cmd/.bat (típicos de npm) no se pueden lanzar directo con CreateProcess.
     let ext = path
@@ -193,7 +181,17 @@ pub fn split_args(line: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::split_args;
+    use super::{command_line, split_args, AGENTS};
+
+    #[test]
+    fn only_catalog_agents_can_be_launched() {
+        assert!(AGENTS.iter().any(|a| a.id == "shell"));
+        #[cfg(windows)]
+        assert!(AGENTS.iter().any(|a| a.id == "cmd"));
+        for id in ["custom", "claude-update", "arbitrary-program"] {
+            assert!(command_line(id).unwrap_err().contains("Agente desconocido"));
+        }
+    }
 
     #[test]
     fn splits_with_quotes() {

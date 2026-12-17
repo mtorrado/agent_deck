@@ -103,7 +103,6 @@ pub async fn create_session(
     app: AppHandle,
     id: String,
     agent: String,
-    command: Option<String>,
     args: Option<String>,
     cwd: Option<String>,
     saved_workspace: Option<Workspace>,
@@ -111,7 +110,7 @@ pub async fn create_session(
     rows: u16,
 ) -> Result<Started, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        start_session(app, id, agent, command, args, cwd, saved_workspace, cols, rows)
+        start_session(app, id, agent, args, cwd, saved_workspace, cols, rows)
     })
     .await
     .map_err(err)?
@@ -124,7 +123,6 @@ fn start_session(
     app: AppHandle,
     id: String,
     agent: String,
-    command: Option<String>,
     args: Option<String>,
     cwd: Option<String>,
     saved_workspace: Option<Workspace>,
@@ -151,8 +149,12 @@ fn start_session(
         .map(PathBuf::from)
         .or_else(util::home_dir)
         .ok_or("No encontré la carpeta de trabajo")?;
-    let (program, mut argv) = agents::command_line(&agent, command.as_deref())?;
-    if agent != "custom" {
+    // Acción interna de un solo uso. No acepta argumentos ni hooks de conversación.
+    let updating = agent == "claude-update";
+    let (program, mut argv) = agents::command_line(if updating { "claude" } else { &agent })?;
+    if updating {
+        argv.push("update".into());
+    } else {
         argv.extend(agents::split_args(args.as_deref().unwrap_or_default()));
     }
 

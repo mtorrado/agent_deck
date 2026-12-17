@@ -23,12 +23,12 @@ export const AGENT_UI = {
   cursor: { icon: siCursor, bg: "#2a2a2a" },
   shell: IS_WINDOWS ? { img: powershellLogo, bg: "#f3f5f9" } : { mono: ">_", bg: "#2f6fb5" },
   cmd: { img: cmdLogo, bg: "#f3f5f9" },
-  custom: { mono: "$", bg: "#5b6472" },
+  "claude-update": { icon: siClaude, bg: "#d97757" },
 };
 
 /** Crea el mosaico con el logo del agente. */
 export function logoEl(agentId) {
-  const ui = AGENT_UI[agentId] ?? AGENT_UI.custom;
+  const ui = AGENT_UI[agentId] ?? AGENT_UI.shell;
   const el = document.createElement("span");
   el.className = "logo";
   el.style.background = ui.bg;

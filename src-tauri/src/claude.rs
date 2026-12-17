@@ -41,7 +41,7 @@ pub fn supports_model_switch_hook(version: &str) -> bool {
 
 /// Versión de Claude Code instalada, según `claude --version`.
 pub fn installed() -> Option<String> {
-    let (program, mut args) = agents::command_line("claude", None).ok()?;
+    let (program, mut args) = agents::command_line("claude").ok()?;
     args.push("--version".into());
     parse_version(&run_quiet(&program, &args, Duration::from_secs(20))?)
 }

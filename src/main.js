@@ -62,7 +62,7 @@ const store = {
 };
 
 const basename = (p) => (p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "";
-const agentLabel = (id) => agents.find((a) => a.id === id)?.label ?? "Comando";
+const agentLabel = (id) => agents.find((a) => a.id === id)?.label ?? "Agente";
 const isRunning = (s) => s.status === "working" || s.status === "waiting";
 
 // ───────────────────────── Tema ─────────────────────────
@@ -152,13 +152,13 @@ function saveState() {
   const layout = mini ?? { view, weights, activeId };
   const tabs = (ids) => ids.filter((id) => !sessions.get(id).ephemeral).map((id) => {
     const session = sessions.get(id);
-    const { name, agent, cwd, command, args, resumeId, modelChoice } = session;
+    const { name, agent, cwd, args, resumeId, modelChoice } = session;
     const index = layout.view.indexOf(id);
     const panel = index < 0 ? undefined : {
       index, weight: layout.weights[index], focused: layout.activeId === id,
       paused: session.status === "exited" || session.paused,
     };
-    return { name, agent, cwd, command, args, resumeId, modelChoice, workspace: session.workspace, panel, autoName: session.autoName };
+    return { name, agent, cwd, args, resumeId, modelChoice, workspace: session.workspace, panel, autoName: session.autoName };
   });
   store.set("sessions", JSON.stringify({
     version: 6,
@@ -186,7 +186,7 @@ function restoreState() {
   const panels = [];
   function restoreTabs(tabs, group) {
     for (const tab of Array.isArray(tabs) ? tabs : []) {
-      if (!tab?.agent) continue;
+      if (!agents.some(a => a.id === tab?.agent)) continue;
       const session = addSession(tab, { start: false, group });
       const panel = tab.panel;
       if (Number.isSafeInteger(panel?.index) && panel.index >= 0) panels.push({ session, panel });
@@ -200,7 +200,7 @@ function restoreState() {
   for (const { session, panel } of panels) {
     view.push(session.id);
     weights.push(Number.isFinite(panel.weight) && panel.weight > 0 ? panel.weight : 1);
-    session.paused = !!panel.paused || session.agent === "custom";
+    session.paused = !!panel.paused;
     startSession(session, true);
     if (panel.focused) activeId = session.id;
   }
@@ -1416,12 +1416,11 @@ function addSession(def, { start = true, group = root, placement = null } = {}) 
     agent: def.agent,
     cwd: def.cwd || homeDir,
     workspace: def.workspace ?? null,
-    command: def.command || "",
     args: def.args || "",
     // Identificador de conversación para poder retomarla (lo usa Claude Code).
     resumeId: def.resumeId || crypto.randomUUID(),
     name: def.name || agentLabel(def.agent),
-    autoName: def.autoName ?? (!def.name && !["shell", "cmd", "custom"].includes(def.agent)),
+    autoName: def.autoName ?? (!def.name && !["shell", "cmd"].includes(def.agent)),
     title: "", status: "saved", attention: false, renaming: false, code: null,
     // hooked: llegan hooks de Claude Code; wait: por qué espera (ver raiseAttention).
     // waitDetail / waitAt: detalle y momento del último aviso (ver raiseAttention).
@@ -1431,7 +1430,7 @@ function addSession(def, { start = true, group = root, placement = null } = {}) 
     // model: el que informa Claude; modelChoice: alias elegido en el combo (se guarda).
     model: "", modelChoice: def.modelChoice || "", modelSwitching: false, prompt: emptyPrompt(), modelChips: [],
     // ephemeral: pestaña de un solo uso, que no se guarda (p. ej. la de `claude update`).
-    ephemeral: false,
+    ephemeral: def.agent === "claude-update",
     term: null, fit: null, pane: null, resumed: false, startedAt: 0,
   };
   s.tabEl = buildTab(s);
@@ -1480,7 +1479,7 @@ function launch(s, resume) {
     try {
       s.startedAt = Date.now();
       const result = await invoke("create_session", {
-        id: s.id, agent: s.agent, command: s.command || null, args: launchArgs(s, resume) || null,
+        id: s.id, agent: s.agent, args: launchArgs(s, resume) || null,
         cwd: s.cwd || null, savedWorkspace: s.workspace, cols: s.term.cols, rows: s.term.rows,
       });
       s.workspace = result.workspace;
@@ -1950,10 +1949,7 @@ async function checkClaudeUpdate() {
 }
 
 $("#update-form").addEventListener("submit", () => {
-  const s = addSession({ agent: "custom", command: "claude update", cwd: homeDir, name: "Actualizar Claude Code" });
-  // Es de un solo uso: no se guarda para la próxima vez que se abra la app.
-  s.ephemeral = true;
-  saveState();
+  const s = addSession({ agent: "claude-update", cwd: homeDir, name: "Actualizar Claude Code" });
   updateSessionId = s.id;
 });
 $("#update-later").addEventListener("click", () => updateDialog.close());
@@ -2799,7 +2795,6 @@ const picker = $("#agent-picker");
 const fName = $("#f-name");
 const fCwd = $("#f-cwd");
 const fArgs = $("#f-args");
-const fCommand = $("#f-command");
 const fError = $("#f-error");
 const fGroup = $("#f-group");
 let pickedAgent = "claude";
@@ -2820,9 +2815,7 @@ function agentCard(agent, onPick) {
 function pick(id) {
   pickedAgent = id;
   for (const card of picker.children) card.classList.toggle("picked", card.dataset.agent === id);
-  $("#field-command").hidden = id !== "custom";
-  $("#field-args").hidden = id === "custom";
-  fName.placeholder = agentLabel(id);
+  fName.placeholder = id ? agentLabel(id) : "Sin agentes disponibles";
 }
 
 /**
@@ -2840,9 +2833,8 @@ function openDialog(agentId, cwd, groupId, name, placement = null) {
   dialogPlacement = placement;
   const remembered = store.get("lastAgent", "claude");
   const usable = (id) => agents.some((a) => a.id === id && a.available);
-  const initial = [agentId, remembered, "claude"].find(usable) ?? agents.find((a) => a.available)?.id ?? "custom";
+  const initial = [agentId, remembered, "claude"].find(usable) ?? agents.find((a) => a.available)?.id ?? null;
   $("#favorite").checked = false;
-  fCommand.value = "";
   fName.value = name ?? "";
   fArgs.value = "";
   fError.hidden = true;
@@ -2869,14 +2861,14 @@ $("#f-browse").addEventListener("click", async () => {
 
 $("#new-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  if (pickedAgent === "custom" && !fCommand.value.trim()) {
-    fError.textContent = "Escribí el comando a ejecutar.";
+  if (!pickedAgent) {
+    fError.textContent = "No hay agentes ni terminales disponibles.";
     fError.hidden = false;
     return;
   }
   const cwd = fCwd.value.trim();
   if ($("#favorite").checked) {
-    saveFavorite({ cwd: cwd || homeDir, agent: pickedAgent, command: pickedAgent === "custom" ? fCommand.value.trim() : "" });
+    saveFavorite({ cwd: cwd || homeDir, agent: pickedAgent });
   }
   store.set("lastAgent", pickedAgent);
   if (cwd) store.set("lastCwd", cwd);
@@ -2885,14 +2877,13 @@ $("#new-form").addEventListener("submit", (e) => {
     agent: pickedAgent,
     name: fName.value.trim(),
     cwd,
-    command: fCommand.value.trim(),
     args: fArgs.value.trim(),
   }, { group: groups.find((g) => g.id === fGroup.value) ?? root, placement: dialogPlacement });
 });
 
 function duplicate(s) {
   addSession({
-    agent: s.agent, cwd: s.cwd, args: s.args, command: s.command,
+    agent: s.agent, cwd: s.cwd, args: s.args,
     modelChoice: s.modelChoice, name: s.name + " · copia",
   }, { group: groupOf(s) });
 }
@@ -2914,23 +2905,21 @@ waitingPill.onclick = openAttention;
 function favorites() {
   try {
     const list = JSON.parse(store.get("favorites", "[]"));
-    return list.filter(item => item?.cwd && item.agent);
+    return list.filter(item => item?.cwd && agents.some(a => a.id === item.agent))
+      .map(({ cwd, agent }) => ({ cwd, agent }));
   } catch { return []; }
 }
 
-function saveFavorite({ cwd, agent, command }) {
+function saveFavorite({ cwd, agent }) {
   const others = favorites().filter(item => item.cwd !== cwd);
-  store.set("favorites", JSON.stringify([{ cwd, agent, command: agent === "custom" ? command : "" }, ...others]));
+  store.set("favorites", JSON.stringify([{ cwd, agent }, ...others]));
 }
 
 function favoriteEntries() {
   return favorites().map(project => ({
     label: "★ " + (basename(project.cwd) || project.cwd),
     detail: agentLabel(project.agent) + " · " + project.cwd,
-    action: () => {
-      openDialog(project.agent, project.cwd);
-      if (project.agent === "custom") fCommand.value = project.command;
-    },
+    action: () => openDialog(project.agent, project.cwd),
   }));
 }
 
@@ -3037,7 +3026,7 @@ $("#favorites").onclick = openFavorites;
 
 async function init() {
   const [list, home] = await Promise.all([invoke("list_agents"), invoke("home_dir")]);
-  agents = [...list, { id: "custom", label: "Otro comando", available: true, path: null }];
+  agents = list;
   homeDir = home ?? "";
   fCwd.value = homeDir;
   picker.replaceChildren(...agents.map((a) => agentCard(a, pick)));
