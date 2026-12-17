@@ -159,7 +159,11 @@ pub fn prepare(
     fs::create_dir_all(storage).map_err(err)?;
     let name = Uuid::new_v4().simple().to_string();
     let branch = format!("agentdeck/{}", &name[..12]);
-    let root = storage.join(&name[..12]);
+    // Git para Windows interpreta el prefijo verbatim de canonicalize como
+    // //?/C:/... Usar la ruta convencional solo si representa el mismo destino,
+    // tanto para worktree add como para la raíz que se guarda al restaurar.
+    let destination_path = storage.join(&name[..12]);
+    let root = dunce::simplified(&destination_path).to_owned();
     let destination = root.to_str().ok_or("Ruta de worktree no válida")?;
     if root.try_exists().map_err(err)? {
         return Err(format!("El destino ya existe: {destination}. Volvé a intentar."));
@@ -231,6 +235,37 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.base);
         }
+    }
+
+    #[test]
+    fn canonical_storage_round_trips_through_git_and_saved_workspace() {
+        let p = Project::new();
+        p.commit();
+        let first = p.first();
+        let storage = p.base.join("almacén de sesiones");
+        fs::create_dir(&storage).unwrap();
+        let canonical = storage.canonicalize().unwrap();
+        #[cfg(windows)]
+        assert!(canonical.to_string_lossy().starts_with(r"\\?\"));
+
+        let created = prepare(&p.repo, None, &[first], &canonical)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            created.root.parent().unwrap().canonicalize().unwrap(),
+            canonical
+        );
+        assert_eq!(created.root, inspect(&created.cwd).unwrap().unwrap().root);
+        #[cfg(windows)]
+        assert!(!created.root.to_string_lossy().starts_with(r"\\?\"));
+
+        let saved = serde_json::to_string(&created).unwrap();
+        let restored: Workspace = serde_json::from_str(&saved).unwrap();
+        let reopened = prepare(&restored.cwd, Some(&restored), &[], &storage)
+            .unwrap()
+            .unwrap();
+        assert_eq!(reopened.root, created.root);
+        assert_eq!(reopened.branch, created.branch);
     }
 
     #[test]
