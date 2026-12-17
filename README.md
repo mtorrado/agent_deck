@@ -13,6 +13,10 @@ Un panel de control para trabajar con varios agentes de código a la vez. En lug
 - **Arrastrar archivos:** soltá un archivo del Explorador o de Finder sobre una sesión para pegar su ruta en el prompt.
 - **Agentes y terminales:** Claude Code, Codex, Antigravity, GitHub Copilot, Cursor Agent y la terminal del sistema (PowerShell o CMD en Windows).
 
+Al abrir AgentDeck se comparan las versiones locales de Claude Code y Codex con las publicadas en npm. Elegí qué actualizar o qué versión omitir. Desde **Comandos → Buscar actualizaciones de CLI** podés volver a consultar incluso las versiones omitidas. Cada instalación se ejecuta en una pestaña temporal y se verifica al terminar.
+
+AgentDeck usa el actualizador de Claude Code y reconoce Codex instalado globalmente con npm. También admite instalaciones identificadas como casks de Homebrew. Para otros formatos de Codex indica que uses el instalador original. En Windows, cerrá las sesiones del CLI que quieras actualizar antes de iniciar la instalación.
+
 Hecha con Tauri 2 (Rust) y xterm.js. Funciona en Windows y macOS.
 
 ## Descargar

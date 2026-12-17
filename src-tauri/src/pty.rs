@@ -13,6 +13,7 @@ use crate::{
     claude::ClaudeVersion,
     hooks,
     scanner::Scanner,
+    updates::Cli,
     util::{self, err},
     worktrees::{self, Workspace},
 };
@@ -149,14 +150,19 @@ fn start_session(
         .map(PathBuf::from)
         .or_else(util::home_dir)
         .ok_or("No encontré la carpeta de trabajo")?;
-    // Acción interna de un solo uso. No acepta argumentos ni hooks de conversación.
-    let updating = agent == "claude-update";
-    let (program, mut argv) = agents::command_line(if updating { "claude" } else { &agent })?;
-    if updating {
-        argv.push("update".into());
+    // Las tareas de actualización no admiten programas ni argumentos del frontend.
+    let update = match agent.as_str() {
+        "claude-update" => Some(Cli::Claude),
+        "codex-update" => Some(Cli::Codex),
+        _ => None,
+    };
+    let (program, mut argv, prefix) = if let Some(cli) = update {
+        cli.plan().ok_or("No se pudo identificar el instalador del CLI.")?.command()
     } else {
+        let (program, mut argv) = agents::command_line(&agent)?;
         argv.extend(agents::split_args(args.as_deref().unwrap_or_default()));
-    }
+        (program, argv, None)
+    };
 
     // Claude Code: registrar los hooks que avisan cuándo terminó o necesita algo.
     if agent == "claude" && !argv.iter().any(|a| a == "--settings") {
@@ -170,6 +176,9 @@ fn start_session(
 
     let mut cmd = CommandBuilder::new(&program);
     cmd.args(&argv);
+    if let Some(prefix) = prefix {
+        cmd.env("npm_config_prefix", prefix.as_os_str());
+    }
     // Los hooks heredan esto y así saben a qué sesión y a qué app avisar.
     cmd.env(hooks::ENV_SESSION, &id);
     cmd.env(hooks::ENV_PORT, hook_server.port.to_string());
@@ -207,7 +216,11 @@ fn start_session(
     let mut reader = pair.master.try_clone_reader().map_err(err)?;
     let writer = pair.master.take_writer().map_err(err)?;
     let storage = app.path().app_local_data_dir().map_err(err)?.join("worktrees");
-    let workspace = worktrees::prepare(&cwd, saved_workspace.as_ref(), &active, &storage)?;
+    let workspace = if update.is_some() {
+        None
+    } else {
+        worktrees::prepare(&cwd, saved_workspace.as_ref(), &active, &storage)?
+    };
     cmd.cwd(workspace.as_ref().map(|w| &w.cwd).unwrap_or(&cwd));
     let mut child = match pair.slave.spawn_command(cmd) {
         Ok(child) => child,

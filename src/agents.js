@@ -23,6 +23,7 @@ export const AGENT_UI = {
   cursor: { icon: siCursor, bg: "#2a2a2a" },
   shell: IS_WINDOWS ? { img: powershellLogo, bg: "#f3f5f9" } : { mono: ">_", bg: "#2f6fb5" },
   cmd: { img: cmdLogo, bg: "#f3f5f9" },
+  "codex-update": { img: codexLogo, bg: "#f3f5f9" },
   "claude-update": { icon: siClaude, bg: "#d97757" },
 };
 

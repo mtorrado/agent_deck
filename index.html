@@ -172,15 +172,12 @@
 
     <dialog id="update-dialog" class="link-dialog update-dialog">
       <form id="update-form" method="dialog">
-        <h2>Hay una versión nueva de Claude Code</h2>
-        <p id="update-text" class="link-lead"></p>
-        <p class="link-lead">Se va a abrir una pestaña que corre <code>claude update</code>, así ves cómo avanza.</p>
-        <p id="update-warn" class="update-warn" hidden></p>
+        <h2>Actualizaciones de CLI</h2>
+        <p class="link-lead">Elegí qué actualizar. Cada instalación se muestra en una pestaña temporal.</p>
+        <div id="update-list" aria-live="polite"></div>
         <div class="actions">
-          <button type="button" id="update-skip" class="btn">Omitir esta versión</button>
-          <span class="actions-spacer"></span>
-          <button type="button" id="update-later" class="btn">Ahora no</button>
-          <button type="submit" class="btn primary">Actualizar</button>
+          <button type="button" id="update-later" class="btn">Cerrar</button>
+          <button type="submit" class="btn primary" disabled>Actualizar selección</button>
         </div>
       </form>
     </dialog>

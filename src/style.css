@@ -386,7 +386,16 @@ dialog .agent-grid { margin-bottom: 16px; }
 .link-dialog .error { margin-top: 10px; }
 .actions-spacer { flex: 1; }
 
+.link-dialog.update-dialog { width: 560px; }
+.update-item { border-top: 1px solid var(--line); padding: 14px 0; }
+.update-item p { margin: 6px 0 0; color: var(--muted); }
+.update-head, .update-head label { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.update-head { justify-content: space-between; margin-bottom: 8px; }
+.update-head input { margin: 0; accent-color: var(--accent); }
+.update-head button { font-size: 12px; }
+.update-dialog button:disabled { opacity: .5; cursor: default; }
 .update-dialog code {
+  overflow-wrap: anywhere;
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--bg);

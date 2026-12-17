@@ -8,6 +8,7 @@ mod pty;
 mod scanner;
 mod shell;
 mod statusline;
+mod updates;
 mod util;
 mod worktrees;
 
@@ -112,7 +113,7 @@ pub fn run() {
             // para no demorar la primera sesión.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                let version = claude::installed();
+                let version = updates::Cli::Claude.installed();
                 let state = handle.state::<claude::ClaudeVersion>();
                 let mut known = state.0.lock().unwrap();
                 if known.is_none() {
@@ -123,7 +124,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             agents::list_agents,
-            claude::claude_versions,
+            updates::cli_versions,
             worktrees::workspace_branch,
             pty::create_session,
             pty::write_session,

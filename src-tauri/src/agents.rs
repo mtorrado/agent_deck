@@ -62,6 +62,10 @@ pub fn command_line(agent: &str) -> Result<(String, Vec<String>), String> {
     })?;
     let args: Vec<String> = def.default_args.iter().map(|s| s.to_string()).collect();
 
+    Ok(executable(path, args))
+}
+
+pub fn executable(path: PathBuf, args: Vec<String>) -> (String, Vec<String>) {
     // Los shims .cmd/.bat (típicos de npm) no se pueden lanzar directo con CreateProcess.
     let ext = path
         .extension()
@@ -71,9 +75,9 @@ pub fn command_line(agent: &str) -> Result<(String, Vec<String>), String> {
     if ext == "cmd" || ext == "bat" {
         let mut full = vec!["/d".to_string(), "/c".to_string(), path_str];
         full.extend(args);
-        Ok(("cmd.exe".into(), full))
+        ("cmd.exe".into(), full)
     } else {
-        Ok((path_str, args))
+        (path_str, args)
     }
 }
 
@@ -188,7 +192,7 @@ mod tests {
         assert!(AGENTS.iter().any(|a| a.id == "shell"));
         #[cfg(windows)]
         assert!(AGENTS.iter().any(|a| a.id == "cmd"));
-        for id in ["custom", "claude-update", "arbitrary-program"] {
+        for id in ["custom", "claude-update", "codex-update", "arbitrary-program"] {
             assert!(command_line(id).unwrap_err().contains("Agente desconocido"));
         }
     }

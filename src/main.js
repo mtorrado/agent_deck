@@ -1,3 +1,4 @@
+import { cliNames, createUpdater, verification } from "./updates.js";
 import { effective, paint, persist, readAppearance } from "./appearance.js";
 import { editAppearance } from "./appearance-editor.js";
 import { createFinder, createPalette, trackTitle } from "./productivity.js";
@@ -586,7 +587,7 @@ function buildTab(s) {
     const here = groupOf(s);
     showMenu(e.clientX, e.clientY, [
       s.status === "saved" && !s.paused ? { label: "Retomar", action: () => select(s.id) } : null,
-      s.status === "exited" ? { label: "Reiniciar sesión", action: () => restartSession(s.id) } : null,
+      s.status === "exited" && !s.ephemeral ? { label: "Reiniciar sesión", action: () => restartSession(s.id) } : null,
       view.length > 1 && view.includes(s.id)
         ? { label: "Quitar de la vista", action: () => removeFromView(s.id) }
         : activeId && !view.includes(s.id)
@@ -1430,7 +1431,8 @@ function addSession(def, { start = true, group = root, placement = null } = {}) 
     // model: el que informa Claude; modelChoice: alias elegido en el combo (se guarda).
     model: "", modelChoice: def.modelChoice || "", modelSwitching: false, prompt: emptyPrompt(), modelChips: [],
     // ephemeral: pestaña de un solo uso, que no se guarda (p. ej. la de `claude update`).
-    ephemeral: def.agent === "claude-update",
+    ephemeral: !!def.update,
+    update: def.update,
     term: null, fit: null, pane: null, resumed: false, startedAt: 0,
   };
   s.tabEl = buildTab(s);
@@ -1918,55 +1920,28 @@ async function chooseModel(s, alias) {
   term.focus();
 }
 
-/* ───────── Actualización de Claude Code ───────── */
-// Al arrancar se compara la versión instalada con la última publicada. Si hay una
-// nueva, se pide permiso y se actualiza con `claude update` en una pestaña propia.
+/* ───────── Actualización de CLI ───────── */
 
-const updateDialog = $("#update-dialog");
-let updateOffer = null; // { installed, latest }
-/** Pestaña que está corriendo `claude update`, para releer la versión cuando termine. */
-let updateSessionId = null;
-
-const runningClaude = () => [...sessions.values()].filter((s) => s.agent === "claude" && isRunning(s)).length;
-
-async function checkClaudeUpdate() {
-  if (!agents.find((a) => a.id === "claude")?.available) return;
-  const info = await invoke("claude_versions", { refresh: false }).catch(() => null);
-  if (!info?.updateAvailable || store.get("claudeUpdateSkip", "") === info.latest) return;
-  // No interrumpir otro diálogo (p. ej. el de nueva sesión al abrir desde una carpeta).
-  if (document.querySelector("dialog[open]")) return;
-  updateOffer = info;
-  $("#update-text").textContent = `Tenés la ${info.installed} y ya salió la ${info.latest}.`;
-  const open = runningClaude();
-  const warn = $("#update-warn");
-  // En Windows un ejecutable en uso no se puede reemplazar.
-  warn.hidden = !(IS_WINDOWS && open);
-  warn.textContent = open === 1
-    ? "Tenés una sesión de Claude abierta. Conviene cerrarla antes: en Windows la actualización puede fallar si Claude está corriendo."
-    : `Tenés ${open} sesiones de Claude abiertas. Conviene cerrarlas antes: en Windows la actualización puede fallar si Claude está corriendo.`;
-  if (!updateDialog.open) updateDialog.showModal();
-  updateDialog.querySelector("button[type=submit]").focus();
-}
-
-$("#update-form").addEventListener("submit", () => {
-  const s = addSession({ agent: "claude-update", cwd: homeDir, name: "Actualizar Claude Code" });
-  updateSessionId = s.id;
-});
-$("#update-later").addEventListener("click", () => updateDialog.close());
-$("#update-skip").addEventListener("click", () => {
-  if (updateOffer) store.set("claudeUpdateSkip", updateOffer.latest);
-  updateDialog.close();
+const versions = (cli, refresh) => invoke("cli_versions", { cli, refresh });
+const checkUpdates = createUpdater({
+  h, store, versions, windows: IS_WINDOWS,
+  installed: cli => agents.some(a => a.id === cli && a.available),
+  busy: cli => ({
+    running: [...sessions.values()].some(s => s.agent === cli && isRunning(s)),
+    updating: [...sessions.values()].some(s => s.update?.cli === cli && isRunning(s)),
+  }),
+  launch: (cli, target) => addSession({
+    agent: cli + "-update", update: { cli, target }, cwd: homeDir,
+    name: "Actualizar " + cliNames[cli],
+  }),
 });
 
-/** Terminó `claude update`: releer la versión para elegir bien los hooks de las próximas sesiones. */
-async function afterClaudeUpdate(s) {
-  updateSessionId = null;
-  const info = await invoke("claude_versions", { refresh: true }).catch(() => null);
-  if (!info?.installed || !s.term) return;
-  const msg = info.updateAvailable
-    ? `Claude Code sigue en la ${info.installed}: la actualización no se completó.`
-    : `Claude Code quedó en la ${info.installed}. Las sesiones nuevas ya usan esta versión.`;
-  s.term.writeln(`\r\n\x1b[${info.updateAvailable ? 33 : 32}m${msg}\x1b[0m`);
+async function afterUpdate(s) {
+  const { cli, target } = s.update;
+  const info = await versions(cli, true).catch(() => null);
+  if (!sessions.has(s.id) || !s.term) return;
+  const message = verification(info, target, s.code);
+  s.term.writeln("\r\n" + cliNames[cli] + " · " + message);
 }
 
 /* ───────── Enlaces de la terminal ───────── */
@@ -2345,7 +2320,7 @@ listen("session-exit", async ({ payload }) => {
   s.term.writeln(`\r\n\x1b[90m[proceso finalizado${payload.code ? ` · código ${payload.code}` : ""}]\x1b[0m`);
   renderTab(s);
   renderUsage();
-  if (s.id === updateSessionId) afterClaudeUpdate(s);
+  if (s.update) afterUpdate(s);
 });
 
 window.addEventListener("focus", () => {
@@ -2999,6 +2974,7 @@ function openCommands() {
     const items = [
       { label: "Nueva sesión", detail: "Ctrl+Shift+T", action: () => openDialog() },
       { label: "Proyectos favoritos", action: openFavorites },
+      { label: "Buscar actualizaciones de CLI", action: () => checkUpdates(true) },
       { label: "Configuración · Apariencia", detail: IS_MAC ? "⌘," : "Ctrl+,", action: openSettings },
       { label: "Worktrees guardados", action: openWorktrees },
       { label: "Bandeja de atención", detail: "Ctrl+Shift+J · Ir al primero", action: openAttention },
@@ -3045,7 +3021,7 @@ async function init() {
   if (dir) openDialog(undefined, dir);
   // Mismo pedido, pero llegado a una instancia que ya estaba abierta.
   listen("open-request", ({ payload }) => openDialog(undefined, payload));
-  checkClaudeUpdate();
+  checkUpdates();
 }
 
 $("#settings-open").onclick = openSettings;
