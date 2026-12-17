@@ -1,3 +1,4 @@
+import { paint, boot } from "../appearance.js";
 // Ventana de la mascota: una figura animada, siempre encima, que cuenta qué están
 // haciendo las sesiones. No guarda estado propio: la ventana principal le manda el de
 // las sesiones en curso (`pet-state`) y ella lo traduce a un ánimo, un globo y un resumen.
@@ -294,16 +295,13 @@ function rememberPosition({ payload }) {
 let onFirstState = null;
 function applyState(state) {
   sessions = state.sessions ?? [];
-  if (state.theme) document.documentElement.dataset.theme = state.theme;
+  if (state.theme) paint(document.documentElement, state.theme, { ui: state.colors });
   render();
   onFirstState?.();
 }
 
 async function init() {
-  const theme = store.get("theme", "system");
-  document.documentElement.dataset.theme = theme === "light" || theme === "dark"
-    ? theme
-    : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  boot();
   new ResizeObserver(syncRegions).observe(bubble);
 
   if (!IN_APP) {

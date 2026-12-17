@@ -9,6 +9,7 @@ mod scanner;
 mod shell;
 mod statusline;
 mod util;
+mod worktrees;
 
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
@@ -65,11 +66,33 @@ pub fn run() {
             }
         }));
     }
+    #[cfg(any(target_os = "macos", windows))]
+    let builder = builder
+        .menu(|app| {
+            use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+            let menu = Menu::default(app)?;
+            // Tauri starts with the application menu on macOS and File on Windows.
+            if let Some(parent) = menu.items()?.first().and_then(|item| item.as_submenu()).cloned() {
+                let settings = MenuItem::with_id(
+                    app, "deck-settings", "Settings…", true, Some("CmdOrCtrl+Comma"),
+                )?;
+                let position = if cfg!(target_os = "macos") { 2 } else { 0 };
+                parent.insert_items(&[&settings, &PredefinedMenuItem::separator(app)?], position)?;
+            }
+            Ok(menu)
+        })
+        .on_menu_event(|app, event| {
+            if event.id() == "deck-settings" {
+                util::show_main(app);
+                let _ = app.emit_to("main", "open-settings", ());
+            }
+        });
     #[cfg(not(windows))]
     let builder = builder.plugin(tauri_plugin_notification::init());
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(pty::Sessions::default())
+        .manage(pty::LaunchGate::default())
         .manage(LaunchDir(Mutex::new(launch_dir_arg)))
         .manage(claude::ClaudeVersion::default())
         .manage(pet::Pet::default())
@@ -101,6 +124,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             agents::list_agents,
             claude::claude_versions,
+            worktrees::workspace_branch,
             pty::create_session,
             pty::write_session,
             pty::resize_session,

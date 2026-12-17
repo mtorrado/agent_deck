@@ -22,6 +22,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
  "tauri-winrt-notification",
+ "uuid",
  "winreg 0.56.0",
 ]
 

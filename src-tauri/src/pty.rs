@@ -14,6 +14,7 @@ use crate::{
     hooks,
     scanner::Scanner,
     util::{self, err},
+    worktrees::{self, Workspace},
 };
 use base64::Engine;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -21,7 +22,7 @@ use serde::Serialize;
 use std::{
     collections::HashMap,
     io::{Read, Write},
-    path::Path,
+    path::PathBuf,
     sync::{mpsc, Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -52,6 +53,7 @@ struct Activity {
 }
 
 pub struct Session {
+    workspace: Option<Workspace>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
@@ -86,21 +88,69 @@ struct ExitEvent<'a> {
     code: Option<u32>,
 }
 
+#[derive(Default)]
+pub struct LaunchGate(Mutex<()>);
+
+#[derive(Serialize)]
+pub struct Started {
+    workspace: Option<Workspace>,
+    error: Option<String>,
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn create_session(
+pub async fn create_session(
     app: AppHandle,
-    sessions: State<'_, Sessions>,
-    hook_server: State<'_, hooks::HookServer>,
-    claude_version: State<'_, ClaudeVersion>,
     id: String,
     agent: String,
     command: Option<String>,
     args: Option<String>,
     cwd: Option<String>,
+    saved_workspace: Option<Workspace>,
     cols: u16,
     rows: u16,
-) -> Result<(), String> {
+) -> Result<Started, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        start_session(app, id, agent, command, args, cwd, saved_workspace, cols, rows)
+    })
+    .await
+    .map_err(err)?
+}
+
+// Mantener el bloqueo de arranque hasta registrar el proceso, sin retener
+// el mutex de los PTY mientras Git prepara el checkout.
+#[allow(clippy::too_many_arguments)]
+fn start_session(
+    app: AppHandle,
+    id: String,
+    agent: String,
+    command: Option<String>,
+    args: Option<String>,
+    cwd: Option<String>,
+    saved_workspace: Option<Workspace>,
+    cols: u16,
+    rows: u16,
+) -> Result<Started, String> {
+    let sessions = app.state::<Sessions>();
+    let hook_server = app.state::<hooks::HookServer>();
+    let claude_version = app.state::<ClaudeVersion>();
+    let gate = app.state::<LaunchGate>();
+    let _guard = gate.0.lock().map_err(err)?;
+    let active = {
+        let running = sessions.lock().map_err(err)?;
+        if running.contains_key(&id) {
+            return Err("Esta sesión ya está en ejecución.".into());
+        }
+        running
+            .values()
+            .filter_map(|s| s.workspace.clone())
+            .collect::<Vec<_>>()
+    };
+    let cwd = cwd
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(util::home_dir)
+        .ok_or("No encontré la carpeta de trabajo")?;
     let (program, mut argv) = agents::command_line(&agent, command.as_deref())?;
     if agent != "custom" {
         argv.extend(agents::split_args(args.as_deref().unwrap_or_default()));
@@ -122,18 +172,8 @@ pub fn create_session(
     cmd.env(hooks::ENV_SESSION, &id);
     cmd.env(hooks::ENV_PORT, hook_server.port.to_string());
     cmd.env(hooks::ENV_TOKEN, &hook_server.token);
-    match cwd.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
-        Some(dir) => {
-            if !Path::new(dir).is_dir() {
-                return Err(format!("La carpeta no existe: {dir}"));
-            }
-            cmd.cwd(dir);
-        }
-        None => {
-            if let Some(home) = util::home_dir() {
-                cmd.cwd(home);
-            }
-        }
+    for marker in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"] {
+        cmd.env_remove(marker);
     }
     cmd.env("COLORTERM", "truecolor");
     // Una app abierta desde Finder no trae las variables de una terminal.
@@ -146,7 +186,11 @@ pub fn create_session(
     }
     // Si AgentDeck se lanzó desde dentro de una sesión de Claude Code, no heredar
     // sus marcas de entorno a los agentes hijos.
-    for marker in ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_CHILD_SESSION"] {
+    for marker in [
+        "CLAUDECODE",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_CODE_CHILD_SESSION",
+    ] {
         cmd.env_remove(marker);
     }
 
@@ -158,14 +202,21 @@ pub fn create_session(
             pixel_height: 0,
         })
         .map_err(err)?;
-    let mut child = pair
-        .slave
-        .spawn_command(cmd)
-        .map_err(|e| format!("No pude iniciar «{program}»: {e}"))?;
-    drop(pair.slave);
-
     let mut reader = pair.master.try_clone_reader().map_err(err)?;
     let writer = pair.master.take_writer().map_err(err)?;
+    let storage = app.path().app_local_data_dir().map_err(err)?.join("worktrees");
+    let workspace = worktrees::prepare(&cwd, saved_workspace.as_ref(), &active, &storage)?;
+    cmd.cwd(workspace.as_ref().map(|w| &w.cwd).unwrap_or(&cwd));
+    let mut child = match pair.slave.spawn_command(cmd) {
+        Ok(child) => child,
+        Err(e) => {
+            return Ok(Started {
+                workspace,
+                error: Some(format!("No pude iniciar «{program}»: {e}")),
+            })
+        }
+    };
+    drop(pair.slave);
     let now = Instant::now();
     let activity = Arc::new(Mutex::new(Activity {
         phase: Phase::Working,
@@ -177,6 +228,7 @@ pub fn create_session(
         title: String::new(),
     }));
     let session = Arc::new(Session {
+        workspace: workspace.clone(),
         master: Mutex::new(pair.master),
         writer: Mutex::new(writer),
         killer: Mutex::new(child.clone_killer()),
@@ -230,6 +282,7 @@ pub fn create_session(
     // Esperador: cuando el proceso termina, cierra el PTY y avisa.
     {
         let sessions = sessions.inner().clone();
+        let app = app.clone();
         thread::spawn(move || {
             let code = child.wait().ok().map(|s| s.exit_code());
             // Soltar la sesión cierra el ConPTY, lo que desbloquea al lector.
@@ -239,7 +292,10 @@ pub fn create_session(
             let _ = app.emit("session-exit", ExitEvent { id: &id, code });
         });
     }
-    Ok(())
+    Ok(Started {
+        workspace,
+        error: None,
+    })
 }
 
 fn get(sessions: &Sessions, id: &str) -> Option<Arc<Session>> {
