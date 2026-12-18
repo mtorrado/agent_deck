@@ -22,6 +22,20 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
+    <header id="window-bar" hidden>
+      <div id="window-drag" data-tauri-drag-region>
+        <img src="/src-tauri/icons/window.png" alt="AgentDeck" width="24" height="24" draggable="false" />
+      </div>
+      <button id="window-min" type="button" title="Minimizar" aria-label="Minimizar">&#xE921;</button>
+      <button id="window-max" type="button" title="Maximizar" aria-label="Maximizar">&#xE922;</button>
+      <button id="window-close" type="button" title="Cerrar" aria-label="Cerrar">&#xE8BB;</button>
+    </header>
+    <div class="tools">
+      <button id="commands" class="btn" title="Paleta de comandos (Ctrl+K)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg> <span>Buscar / Comandos</span>
+      </button>
+      <button id="favorites" class="btn" title="Proyectos favoritos" aria-label="Proyectos favoritos">★</button>
+    </div>
     <aside id="sidebar">
       <header class="sidebar-head">
         <span class="brand">AgentDeck</span>
@@ -38,10 +52,6 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M12 11v5M9.5 13.5h5" /></svg>
         </button>
       </div>
-      <div class="tools">
-        <button id="commands" class="btn" title="Paleta de comandos (Ctrl+K)">⌕ <span>Comandos</span></button>
-        <button id="favorites" class="btn" title="Proyectos favoritos">★</button>
-      </div>
       <nav id="tabs" aria-label="Sesiones"></nav>
       <footer class="sidebar-foot">
         <div class="foot-row">
@@ -49,7 +59,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7 2.5 7h-17S6 15 6 9z" /><path d="M10 20a2 2 0 0 0 4 0" /><path class="slash" d="M4 3l16 18" /></svg>
         </button>
         <button id="files-toggle" type="button" class="icon-toggle" aria-label="Panel de archivos">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6M4 5v13h5M4 11.5h5" /><rect x="12" y="3" width="8" height="4.5" rx="1" /><rect x="11" y="9.5" width="9" height="4.5" rx="1" /><rect x="11" y="16" width="9" height="4.5" rx="1" /></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M15 4v16" /></svg>
         </button>
         <button id="pet-toggle" type="button" class="icon-toggle" aria-label="Mascota">
           <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="4.6" cy="11" rx="2.1" ry="2.6" /><ellipse cx="9" cy="5.6" rx="2.2" ry="2.8" /><ellipse cx="15" cy="5.6" rx="2.2" ry="2.8" /><ellipse cx="19.4" cy="11" rx="2.1" ry="2.6" /><path d="M12 10.6c-3 0-6 3-6 6.2 0 2 1.5 3.2 3.3 3.2 1.1 0 1.7-.6 2.7-.6s1.6.6 2.7.6c1.8 0 3.3-1.2 3.3-3.2 0-3.200-3-6.200-6-6.200z" /></svg>

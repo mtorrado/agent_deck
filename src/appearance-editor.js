@@ -1,4 +1,5 @@
 import { effective, paint } from "./appearance.js";
+import { language, setLanguage, translateMarkup, t } from "./i18n.js";
 import { presets, selectedPreset } from "./presets.js";
 
 export function editAppearance(saved, system, save) {
@@ -10,6 +11,13 @@ export function editAppearance(saved, system, save) {
     <div class="ap-row">
       <h2 id="appearance-title">Configuración</h2>
       <button class="head-btn" aria-label="Cerrar configuración">×</button>
+    </div>
+    <div class="ap-row ap-language">
+      <label for="app-language"><strong>Idioma</strong></label>
+      <select id="app-language">
+        <option value="es" lang="es">Español</option>
+        <option value="en" lang="en">English</option>
+      </select>
     </div>
     <div class="ap-row ap-mode">
       <strong>Apariencia</strong>
@@ -53,8 +61,8 @@ export function editAppearance(saved, system, save) {
       const tone = group.name;
       const selected = selectedPreset(tone, value[tone]);
       group.querySelectorAll("input").forEach((radio, i) => { radio.checked = i === selected; });
-      const active = tone === current ? " · Activo" : "";
-      const legacy = selected === -1 ? " · Se conserva tu paleta anterior" : "";
+      const active = tone === current ? t(" · Activo") : "";
+      const legacy = selected === -1 ? t(" · Se conserva tu paleta anterior") : "";
       group.querySelector("small").textContent = active + legacy;
     }
   }
@@ -81,6 +89,19 @@ export function editAppearance(saved, system, save) {
     });
     error.before(group);
   }
+  const refresh = translateMarkup(dialog);
+  const selector = dialog.querySelector("#app-language");
+  selector.value = language;
+  selector.onchange = () => {
+    if (!setLanguage(selector.value)) {
+      selector.value = language;
+      error.textContent = t("No se pudo guardar el idioma.");
+      return;
+    }
+    error.textContent = "";
+    refresh();
+    updateLabels();
+  };
   updateLabels();
   system.addEventListener("change", updateLabels);
   dialog.querySelector(".head-btn").onclick = () => dialog.close();

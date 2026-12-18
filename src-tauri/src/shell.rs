@@ -67,6 +67,15 @@ mod tests {
     }
 
     #[test]
+    fn open_directory_rejects_files_and_missing_paths() {
+        let file = std::env::current_exe().unwrap();
+        for path in [file.clone(), file.join("missing")] {
+            let path = path.to_str().unwrap();
+            assert_eq!(open_directory(path), Err(format!("La carpeta no existe: {path}")));
+        }
+    }
+
+    #[test]
     fn no_flag_no_dir() {
         assert_eq!(here_dir(&args(&["app.exe"]), Some("C:\\x".into())), None);
     }
@@ -106,11 +115,54 @@ mod tests {
 
 /// Abre una carpeta en el explorador de archivos del sistema (Explorador, Finder…).
 #[tauri::command]
-pub fn open_folder(path: String) -> Result<(), String> {
-    if !Path::new(&path).is_dir() {
+pub async fn open_folder(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || open_directory(&path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn open_directory(path: &str) -> Result<(), String> {
+    if !Path::new(path).is_dir() {
         return Err(format!("La carpeta no existe: {path}"));
     }
-    open_with_system(&path)
+    #[cfg(windows)]
+    return open_directory_windows(path);
+    #[cfg(not(windows))]
+    open_with_system(path)
+}
+
+#[cfg(windows)]
+fn open_directory_windows(path: &str) -> Result<(), String> {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{
+        System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
+        UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    };
+
+    // Pedir la apertura al shell sin lanzar un explorer.exe por cada clic.
+    let directory: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    // SAFETY: la ruta validada termina en NUL y vive durante toda la llamada.
+    // Cada inicialización COM exitosa se balancea en el mismo hilo.
+    let result = unsafe {
+        let status = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
+        if status < 0 {
+            return open_with_system(path);
+        }
+        let result = ShellExecuteW(
+            null_mut(),
+            windows_sys::w!("open"),
+            directory.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        );
+        CoUninitialize();
+        result as isize
+    };
+    if result <= 32 {
+        return open_with_system(path);
+    }
+    Ok(())
 }
 
 /// Abre un archivo con el programa que el sistema tenga asociado a su tipo.

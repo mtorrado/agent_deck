@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 // El catálogo sobrevive al cierre de pestañas. Las carpetas y ramas las administra Git.
 export function savedWorktrees() {
   try {
@@ -12,22 +13,22 @@ export function rememberWorktree(workspace) {
   try {
     localStorage.setItem("worktrees", JSON.stringify([workspace, ...others]));
   } catch {
-    return "No pude guardar el acceso local. El worktree sigue registrado en Git.";
+    return t("No pude guardar el acceso local. El worktree sigue registrado en Git.");
   }
 }
 
 export function branchLabel(workspace) {
   if (!workspace) return "";
-  const branch = workspace.branch ?? "HEAD separado";
-  return workspace.source ? "Worktree · " + branch : "Rama · " + branch;
+  const branch = workspace.branch ?? t("HEAD separado");
+  return workspace.source ? "Worktree · " + branch : t("Rama · ") + branch;
 }
 
 export function describeWorkspace(workspace) {
   if (!workspace) return "";
   const lines = [branchLabel(workspace), workspace.root];
   if (workspace.source) {
-    lines.push("Origen: " + workspace.source, "Commit inicial: " + workspace.base,
-      "Los cambios sin commit del origen no se copian al worktree.");
+    lines.push(t("Origen: ") + workspace.source, t("Commit inicial: ") + workspace.base,
+      t("Los cambios sin commit del origen no se copian al worktree."));
   }
   return lines.join("\n");
 }

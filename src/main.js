@@ -1,3 +1,4 @@
+import { language, translateMarkup, t } from "./i18n.js";
 import { cliNames, createUpdater, verification } from "./updates.js";
 import { effective, paint, persist, readAppearance } from "./appearance.js";
 import { editAppearance } from "./appearance-editor.js";
@@ -63,7 +64,7 @@ const store = {
 };
 
 const basename = (p) => (p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "";
-const agentLabel = (id) => agents.find((a) => a.id === id)?.label ?? "Agente";
+const agentLabel = (id) => agents.find((a) => a.id === id)?.label ?? t("Agente");
 const isRunning = (s) => s.status === "working" || s.status === "waiting";
 
 // ───────────────────────── Tema ─────────────────────────
@@ -82,17 +83,17 @@ function applyTheme() {
 }
 
 function saveAppearance(value) {
-  if (appearance.future) return "Esta configuración requiere una versión más reciente de AgentDeck.";
-  if (appearance.damaged && !confirm("No se pudo leer la apariencia. ¿Reemplazarla con estos valores?")) {
-    return "Se conservó la configuración anterior.";
+  if (appearance.future) return t("Esta configuración requiere una versión más reciente de AgentDeck.");
+  if (appearance.damaged && !confirm(t("No se pudo leer la apariencia. ¿Reemplazarla con estos valores?"))) {
+    return t("Se conservó la configuración anterior.");
   }
   let mirrored;
   try { mirrored = persist(value); }
-  catch { return "No se pudo guardar la apariencia. Volvé a intentarlo."; }
+  catch { return t("No se pudo guardar la apariencia. Volvé a intentarlo."); }
   appearance = { value };
   themeMode = value.mode;
   syncTheme();
-  if (!mirrored) alert("Se guardó la apariencia, pero no el modo para versiones anteriores.");
+  if (!mirrored) alert(t("Se guardó la apariencia, pero no el modo para versiones anteriores."));
 }
 
 function openSettings() {
@@ -118,7 +119,7 @@ let notifyOn = store.get("notify", "1") === "1";
 function renderNotifyToggle() {
   notifyBtn.classList.toggle("on", notifyOn);
   notifyBtn.setAttribute("aria-pressed", String(notifyOn));
-  notifyBtn.title = `Notificaciones del sistema: ${notifyOn ? "activadas" : "desactivadas"}`;
+  notifyBtn.title = `${t("Notificaciones del sistema")}: ${notifyOn ? t("activadas") : t("desactivadas")}`;
 }
 
 notifyBtn.addEventListener("click", () => {
@@ -136,7 +137,7 @@ let sidebarCollapsed = store.get("sidebar", "") === "collapsed";
 function setSidebarCollapsed(collapsed) {
   sidebarCollapsed = collapsed;
   document.documentElement.classList.toggle("sidebar-collapsed", collapsed);
-  sidebarToggle.title = `${collapsed ? "Expandir" : "Colapsar"} barra lateral (Ctrl+Shift+B)`;
+  sidebarToggle.title = t(collapsed ? "Expandir barra lateral (Ctrl+Shift+B)" : "Colapsar barra lateral (Ctrl+Shift+B)");
   sidebarToggle.setAttribute("aria-expanded", String(!collapsed));
   store.set("sidebar", collapsed ? "collapsed" : "");
 }
@@ -363,7 +364,7 @@ const flatIds = () => allLists().flatMap((g) => g.ids);
 function createGroup({ name, color, collapsed = false } = {}) {
   const g = {
     id: crypto.randomUUID(),
-    name: name || "Nuevo grupo",
+    name: name || t("Nuevo grupo"),
     // El gris queda para quien lo elija; los automáticos rotan por los colores vivos.
     color: color || GROUP_COLORS[1 + (groups.length % (GROUP_COLORS.length - 1))],
     collapsed,
@@ -371,7 +372,7 @@ function createGroup({ name, color, collapsed = false } = {}) {
     renaming: false,
   };
 
-  const add = h("button", { className: "group-add", title: "Nueva sesión en este grupo", textContent: "+" });
+  const add = h("button", { className: "group-add", title: t("Nueva sesión en este grupo"), textContent: "+" });
   add.addEventListener("click", (e) => { e.stopPropagation(); openDialog(undefined, undefined, g.id); });
   const nameEl = h("span", { className: "group-name" });
   nameEl.addEventListener("dblclick", (e) => { e.stopPropagation(); startGroupRename(g); });
@@ -379,7 +380,7 @@ function createGroup({ name, color, collapsed = false } = {}) {
     h("span", { className: "chev", textContent: "›" }),
     h("span", { className: "group-color" }),
     nameEl,
-    h("span", { className: "group-dot", title: "Hay sesiones esperando tu respuesta" }),
+    h("span", { className: "group-dot", title: t("Hay sesiones esperando tu respuesta") }),
     h("span", { className: "group-count" }),
     add,
   );
@@ -387,13 +388,13 @@ function createGroup({ name, color, collapsed = false } = {}) {
   head.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     showMenu(e.clientX, e.clientY, [
-      { label: "Nueva sesión en este grupo", action: () => openDialog(undefined, undefined, g.id) },
-      { label: "Renombrar grupo", action: () => startGroupRename(g) },
+      { label: t("Nueva sesión en este grupo"), action: () => openDialog(undefined, undefined, g.id) },
+      { label: t("Renombrar grupo"), action: () => startGroupRename(g) },
       { swatches: GROUP_COLORS, current: g.color, action: (c) => { g.color = c; updateGroup(g); saveState(); } },
       { label: g.collapsed ? "Expandir" : "Contraer", action: () => toggleGroup(g) },
       { separator: true },
-      { label: "Desagrupar", action: () => ungroup(g) },
-      { label: "Eliminar grupo", danger: true, action: () => closeGroup(g) },
+      { label: t("Desagrupar"), action: () => ungroup(g) },
+      { label: t("Eliminar grupo"), danger: true, action: () => closeGroup(g) },
     ]);
   });
   g.listEl = h("div", { className: "group-list" });
@@ -478,8 +479,8 @@ async function closeGroup(g) {
   const running = g.ids.filter((id) => isRunning(sessions.get(id))).length;
   if (running) {
     const ok = await ask(
-      `El grupo «${g.name}» tiene ${running === 1 ? "1 sesión" : `${running} sesiones`} en ejecución. ¿Eliminar el grupo y cerrar sus sesiones?`,
-      { title: "Eliminar grupo", kind: "warning", okLabel: "Eliminar grupo", cancelLabel: "Cancelar" },
+      language === "en" ? `“${g.name}” has ${running} running session(s). Delete the group and close its sessions?` : `El grupo «${g.name}» tiene ${running === 1 ? "1 sesión" : `${running} sesiones`} en ejecución. ¿Eliminar el grupo y cerrar sus sesiones?`,
+      { title: t("Eliminar grupo"), kind: "warning", okLabel: t("Eliminar grupo"), cancelLabel: t("Cancelar") },
     );
     if (!ok) return;
   }
@@ -502,11 +503,11 @@ function renderGroups() {
 // ───────────────────────── Pestañas ─────────────────────────
 
 function subtitle(s) {
-  if (s.starting) return "Preparando carpeta…";
-  if (s.paused) return "Lista para iniciar";
-  if (s.status === "saved") return "Guardada · click para retomar";
-  if (s.status === "exited") return s.code ? `Finalizado · código ${s.code}` : "Finalizado";
-  if (s.attention) return WAIT_LABEL[s.wait] ?? "Esperando tu respuesta";
+  if (s.starting) return t("Preparando carpeta…");
+  if (s.paused) return t("Lista para iniciar");
+  if (s.status === "saved") return t("Guardada · click para retomar");
+  if (s.status === "exited") return s.code ? language === "en" ? `Finished · code ${s.code}` : `Finalizado · código ${s.code}` : t("Finalizado");
+  if (s.attention) return t(WAIT_LABEL[s.wait]) ?? t("Esperando tu respuesta");
   const dir = basename(s.cwd);
   if (s.title) return dir ? `${dir} · ${s.title}` : s.title;
   return dir || agentLabel(s.agent);
@@ -541,7 +542,7 @@ function renderTab(s) {
   }
   if (!s.renaming) tab.querySelector(".tab-name").textContent = s.name;
   tab.querySelector(".tab-sub").textContent = subtitle(s);
-  tab.querySelector(".status").title = s.attention ? "Esperando tu respuesta" : STATUS_LABEL[s.status];
+  tab.querySelector(".status").title = s.attention ? t("Esperando tu respuesta") : t(STATUS_LABEL[s.status]);
   updateGroup(groupOf(s));
   updateWaitingPill();
 }
@@ -549,7 +550,7 @@ function renderTab(s) {
 function updateWaitingPill() {
   const n = [...sessions.values()].filter((s) => s.attention && miniRank(s) !== null).length;
   waitingPill.hidden = n === 0;
-  waitingPill.textContent = n === 1 ? "1 esperando" : `${n} esperando`;
+  waitingPill.textContent = language === "en" ? `${n} waiting` : `${n} esperando`;
   if ($("#palette").open && attentionOpen) {
     if (n) palette.render();
     else $("#palette").close();
@@ -569,7 +570,7 @@ function branchButton(s) {
 
 function buildTab(s) {
   s.tabBranch = branchButton(s);
-  const close = h("button", { className: "tab-close", title: "Cerrar sesión", textContent: "×" });
+  const close = h("button", { className: "tab-close", title: t("Cerrar sesión"), textContent: "×" });
   close.addEventListener("click", (e) => { e.stopPropagation(); closeSession(s.id); });
   const name = h("span", { className: "tab-name" });
   name.addEventListener("dblclick", (e) => { e.stopPropagation(); startRename(s.id); });
@@ -586,30 +587,30 @@ function buildTab(s) {
     e.preventDefault();
     const here = groupOf(s);
     showMenu(e.clientX, e.clientY, [
-      s.status === "saved" && !s.paused ? { label: "Retomar", action: () => select(s.id) } : null,
-      s.status === "exited" && !s.ephemeral ? { label: "Reiniciar sesión", action: () => restartSession(s.id) } : null,
+      s.status === "saved" && !s.paused ? { label: t("Retomar"), action: () => select(s.id) } : null,
+      s.status === "exited" && !s.ephemeral ? { label: t("Reiniciar sesión"), action: () => restartSession(s.id) } : null,
       view.length > 1 && view.includes(s.id)
-        ? { label: "Quitar de la vista", action: () => removeFromView(s.id) }
+        ? { label: t("Quitar de la vista"), action: () => removeFromView(s.id) }
         : activeId && !view.includes(s.id)
-          ? { label: "Abrir al lado", action: () => placeSession(s.id, view.indexOf(activeId) + 1) }
+          ? { label: t("Abrir al lado"), action: () => placeSession(s.id, view.indexOf(activeId) + 1) }
           : null,
-      !s.ephemeral ? { label: "Duplicar sesión", action: () => duplicate(s) } : null,
-      { label: "Renombrar", hint: "F2", action: () => startRename(s.id) },
-      s.workspace ? { label: "Rama y worktree", action: () => showWorkspace(s) } : null,
-      { label: "Abrir carpeta", action: () => openFolder(s) },
-      { header: "Mover a" },
+      !s.ephemeral ? { label: t("Duplicar sesión"), action: () => duplicate(s) } : null,
+      { label: t("Renombrar"), hint: "F2", action: () => startRename(s.id) },
+      s.workspace ? { label: t("Rama y worktree"), action: () => showWorkspace(s) } : null,
+      { label: t("Abrir carpeta"), action: () => openFolder(s) },
+      { header: t("Mover a") },
       ...groups.filter((g) => g !== here).map((g) => ({ label: g.name, color: g.color, action: () => moveTab(s, g) })),
       {
-        label: "Grupo nuevo…",
+        label: t("Grupo nuevo…"),
         action: () => {
           const g = createGroup();
           moveTab(s, g);
           startGroupRename(g);
         },
       },
-      here.root ? null : { label: "Quitar del grupo", action: () => moveTab(s, root) },
+      here.root ? null : { label: t("Quitar del grupo"), action: () => moveTab(s, root) },
       { separator: true },
-      { label: "Cerrar sesión", danger: true, action: () => closeSession(s.id) },
+      { label: t("Cerrar sesión"), danger: true, action: () => closeSession(s.id) },
     ]);
   });
   enableDrag(tab, tab, "tab", (ev) => locateMainDrop(ev, s.id) ?? locateTabDrop(ev, tab), (target) => {
@@ -637,7 +638,7 @@ function showMenu(x, y, items) {
     if (it.swatches) {
       const row = h("div", { className: "menu-swatches" });
       for (const color of it.swatches) {
-        const swatch = h("button", { type: "button", className: "swatch", title: "Color del grupo" });
+        const swatch = h("button", { type: "button", className: "swatch", title: t("Color del grupo") });
         swatch.classList.toggle("on", color === it.current);
         swatch.style.background = color;
         swatch.addEventListener("click", () => { hideMenu(); it.action(color); });
@@ -774,7 +775,7 @@ function layoutPanes() {
   }
   while (dividers.length < n - 1) {
     const k = dividers.length;
-    const el = h("div", { className: "split-divider", title: "Arrastrá para repartir el espacio" });
+    const el = h("div", { className: "split-divider", title: t("Arrastrá para repartir el espacio") });
     el.addEventListener("pointerdown", (e) => dragDivider(e, k, el));
     panesEl.append(el);
     dividers.push(el);
@@ -955,13 +956,13 @@ function locateMainDrop(ev, id) {
     return {
       target: { main: true, index: 0, replace: false },
       box: { left: area.left + 8, top: area.top + 8, width: area.width - 16, height: area.height - 16 },
-      label: "Abrir acá",
+      label: t("Abrir acá"),
     };
   }
   const placement = locatePanel(x, y);
   if (!placement) return null;
-  const label = placement.anchor === id ? "Dejar donde está" :
-    placement.label ?? (view.includes(id) ? "Intercambiar paneles" : "Reemplazar panel");
+  const label = placement.anchor === id ? t("Dejar donde está") :
+    placement.label ?? (view.includes(id) ? t("Intercambiar paneles") : t("Reemplazar panel"));
   return { target: { main: true, placement }, box: placement.box, label };
 }
 
@@ -1042,12 +1043,12 @@ function showNativeDrop(drag) {
   Object.assign(dropBox.style, { left: `${box.left}px`, top: `${box.top}px`,
     width: `${box.width}px`, height: `${box.height}px` });
   if (side) {
-    dropBox.dataset.label = side.group && !sidebarCollapsed ? `Nueva sesión en «${side.group.name}»` : "Nueva sesión";
+    dropBox.dataset.label = side.group && !sidebarCollapsed ? language === "en" ? `New session in “${side.group.name}”` : `Nueva sesión en «${side.group.name}»` : t("Nueva sesión");
   } else if (placement) {
-    dropBox.dataset.label = placement.axis ? "Nueva sesión · " + placement.label
-      : "Pegar ruta · Acercá al borde para dividir";
+    dropBox.dataset.label = placement.axis ? t("Nueva sesión") + " · " + placement.label
+      : t("Pegar ruta · Acercá al borde para dividir");
   } else {
-    dropBox.dataset.label = `Soltar en «${session.name}»`;
+    dropBox.dataset.label = language === "en" ? `Drop into “${session.name}”` : `Soltar en «${session.name}»`;
   }
 }
 
@@ -1188,11 +1189,11 @@ function flashFilesError(message) {
 }
 
 function renderFiles() {
-  filesTitle.textContent = filesRoot ? basename(filesRoot) || filesRoot : "Archivos";
+  filesTitle.textContent = filesRoot ? basename(filesRoot) || filesRoot : t("Archivos");
   filesTitle.title = filesRoot ?? "";
   for (const id of ["#files-new-file", "#files-new-dir", "#files-refresh"]) $(id).disabled = !filesRoot;
   if (!filesRoot) {
-    fileTreeEl.replaceChildren(h("p", { className: "file-note", textContent: "Elegí una sesión para ver su carpeta." }));
+    fileTreeEl.replaceChildren(h("p", { className: "file-note", textContent: t("Elegí una sesión para ver su carpeta.") }));
     return;
   }
   const rows = [];
@@ -1212,7 +1213,7 @@ function appendDir(rows, tree, dir, depth) {
   } else if (entries.error) {
     rows.push(indent(h("p", { className: "file-note", textContent: entries.error }), depth));
   } else if (!entries.length && !naming) {
-    rows.push(indent(h("p", { className: "file-note", textContent: "Carpeta vacía" }), depth));
+    rows.push(indent(h("p", { className: "file-note", textContent: t("Carpeta vacía") }), depth));
   } else {
     for (const entry of entries) {
       rows.push(fileRow(tree, entry, depth));
@@ -1251,16 +1252,16 @@ function fileRow(tree, entry, depth) {
     const target = sessions.get(activeId);
     const dir = entry.isDir ? entry.path : parentDir(entry.path);
     showMenu(e.clientX, e.clientY, [
-      entry.isDir ? null : { label: "Abrir", action: () => openFile(entry.path) },
+      entry.isDir ? null : { label: t("Abrir"), action: () => openFile(entry.path) },
       target && isRunning(target)
-        ? { label: `Pegar ruta en «${target.name}»`, action: () => pastePaths(target, [entry.path]) }
+        ? { label: language === "en" ? `Paste path into “${target.name}”` : `Pegar ruta en «${target.name}»`, action: () => pastePaths(target, [entry.path]) }
         : null,
-      { label: "Copiar ruta", action: () => navigator.clipboard.writeText(entry.path).catch(() => {}) },
+      { label: t("Copiar ruta"), action: () => navigator.clipboard.writeText(entry.path).catch(() => {}) },
       { separator: true },
-      { label: "Nuevo archivo…", action: () => startNewEntry(false, dir) },
-      { label: "Nueva carpeta…", action: () => startNewEntry(true, dir) },
+      { label: t("Nuevo archivo…"), action: () => startNewEntry(false, dir) },
+      { label: t("Nueva carpeta…"), action: () => startNewEntry(true, dir) },
       { separator: true },
-      { label: "Mostrar carpeta en el explorador", action: () => invoke("open_folder", { path: dir }).catch((err) => flashFilesError(String(err))) },
+      { label: t("Mostrar carpeta en el explorador"), action: () => invoke("open_folder", { path: dir }).catch((err) => flashFilesError(String(err))) },
     ]);
   });
   // Arrastrar a una terminal: pega la ruta en su prompt.
@@ -1292,7 +1293,7 @@ function locateFileDrop(ev) {
   return {
     target: { session: s },
     box: { left: r.left, top: r.top, width: r.width, height: r.height },
-    label: `Pegar ruta en «${s.name}»`,
+    label: language === "en" ? `Paste path into “${s.name}”` : `Pegar ruta en «${s.name}»`,
   };
 }
 
@@ -1317,7 +1318,7 @@ function newEntryRow(depth) {
   icon.innerHTML = isDir ? FOLDER_ICON : FILE_ICON;
   const input = h("input", {
     className: "tab-rename", spellcheck: false, maxLength: 120,
-    placeholder: isDir ? "Nombre de la carpeta" : "nombre.md",
+    placeholder: t(isDir ? "Nombre de la carpeta" : "nombre.md"),
   });
   let done = false;
   const finish = async (commit) => {
@@ -1400,11 +1401,11 @@ function updateEmpty() {
   emptyEl.hidden = activeId !== null;
   const saved = [...sessions.values()].filter((s) => s.status === "saved").length;
   $("#empty-title").textContent = saved
-    ? (saved === 1 ? "1 sesión guardada" : `${saved} sesiones guardadas`)
-    : sessions.size ? "Ninguna sesión seleccionada" : "Sin sesiones abiertas";
+    ? (saved === 1 ? t("1 sesión guardada") : language === "en" ? `${saved} saved sessions` : `${saved} sesiones guardadas`)
+    : sessions.size ? t("Ninguna sesión seleccionada") : t("Sin sesiones abiertas");
   $("#empty-text").textContent = saved
-    ? "Elegí una en la barra lateral para retomarla, o abrí una nueva."
-    : "Elegí un agente para empezar.";
+    ? t("Elegí una en la barra lateral para retomarla, o abrí una nueva.")
+    : t("Elegí un agente para empezar.");
   $("#resume-all").hidden = saved === 0;
 }
 
@@ -1490,7 +1491,7 @@ function launch(s, resume) {
         const warning = rememberWorktree(s.workspace);
         if (warning) s.term.writeln(warning);
         for (const button of s.pane.querySelectorAll(".pane-head-folder, .pane-folder")) {
-          if (button.title.startsWith("Abrir carpeta")) button.title = "Abrir carpeta\n" + s.cwd;
+          if (button.dataset.action === "open-folder") button.title = t("Abrir carpeta") + "\n" + s.cwd;
         }
       }
       if (result.error) throw result.error;
@@ -1524,40 +1525,41 @@ function openFolder(s) {
 function startSession(s, resume) {
   const { id } = s;
   // Encabezado del panel: solo se ve en vista dividida.
-  const closeBtn = h("button", { className: "pane-close", title: "Quitar de la vista (la sesión sigue abierta)", textContent: "×" });
+  const closeBtn = h("button", { className: "pane-close", title: t("Quitar de la vista (la sesión sigue abierta)"), textContent: "×" });
   closeBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     removeFromView(id);
   });
   const host = h("div", { className: "pane-term" });
   // Botón flotante: abre la carpeta de la sesión en el Explorador.
-  const folderBtn = h("button", { className: "pane-folder", title: `Abrir carpeta\n${s.cwd}` });
-  folderBtn.setAttribute("aria-label", "Abrir carpeta de la sesión");
+  const folderBtn = h("button", { className: "pane-folder", title: `${t("Abrir carpeta")}\n${s.cwd}` });
+  folderBtn.setAttribute("aria-label", t("Abrir carpeta de la sesión"));
   folderBtn.innerHTML = FOLDER_ICON;
   folderBtn.addEventListener("click", () => {
     openFolder(s);
     s.term.focus();
   });
   // Al lado: modo mini con esta sesión.
-  const miniBtn = h("button", { className: "pane-folder", title: MINI_TITLE });
-  miniBtn.setAttribute("aria-label", "Modo mini con esta sesión");
+  const miniBtn = h("button", { className: "pane-folder", title: t(MINI_TITLE) });
+  miniBtn.setAttribute("aria-label", t("Modo mini con esta sesión"));
   miniBtn.innerHTML = MINI_ICON;
   miniBtn.addEventListener("click", () => toggleMini(id));
   host.append(h("div", { className: "pane-actions" }, modelChipEl(s, "model-chip"), miniBtn, folderBtn));
   // Con varias columnas los botones viven en el encabezado, para no tapar la terminal.
   const headFolder = h("button", { className: "pane-close pane-head-folder", title: folderBtn.title });
   headFolder.innerHTML = FOLDER_ICON;
+  headFolder.dataset.action = folderBtn.dataset.action = "open-folder";
   headFolder.addEventListener("click", (e) => {
     e.stopPropagation();
     openFolder(s);
   });
-  const headMini = h("button", { className: "pane-close pane-head-folder", title: MINI_TITLE });
+  const headMini = h("button", { className: "pane-close pane-head-folder", title: t(MINI_TITLE) });
   headMini.innerHTML = MINI_ICON;
   headMini.addEventListener("click", (e) => {
     e.stopPropagation();
     toggleMini(id);
   });
-  const head = h("header", { className: "pane-head", title: "Arrastrá para mover esta columna" },
+  const head = h("header", { className: "pane-head", title: t("Arrastrá para mover esta columna") },
     logoEl(s.agent), h("span", { className: "pane-name", textContent: s.name }),
     modelChipEl(s, "model-chip in-head"), headMini, headFolder, closeBtn);
   s.paneBranch = branchButton(s);
@@ -1638,7 +1640,7 @@ function startSession(s, resume) {
 
   renderTab(s);
   if (s.paused) {
-    const run = h("button", { className: "btn resume-panel", textContent: "Iniciar sesión" });
+    const run = h("button", { className: "btn resume-panel", textContent: t("Iniciar sesión") });
     run.onclick = () => {
       run.remove();
       s.paused = false;
@@ -1790,13 +1792,13 @@ function trackPrompt(s, data) {
 /** Por qué no se puede cambiar el modelo ahora mismo, o null si se puede. */
 function modelBlock(s) {
   if (!isRunning(s)) return null; // Sin proceso: se aplica al lanzar.
-  if (!s.hooked) return "Esperá a que Claude termine de arrancar.";
-  if (s.modelSwitching) return "Cambiando de modelo…";
-  if (s.status === "working") return "Claude está trabajando: esperá a que termine.";
-  if (s.wait === "permission" || s.wait === "input") return "Claude te está preguntando algo: respondé primero.";
+  if (!s.hooked) return t("Esperá a que Claude termine de arrancar.");
+  if (s.modelSwitching) return t("Cambiando de modelo…");
+  if (s.status === "working") return t("Claude está trabajando: esperá a que termine.");
+  if (s.wait === "permission" || s.wait === "input") return t("Claude te está preguntando algo: respondé primero.");
   const p = s.prompt;
-  if (p.chars || p.unsure) return "Tenés texto escrito en el prompt. Mandalo o borralo (Ctrl+C) para cambiar de modelo.";
-  if (p.menu) return "Puede haber un menú abierto en la terminal. Cerralo (Esc) para cambiar de modelo.";
+  if (p.chars || p.unsure) return t("Tenés texto escrito en el prompt. Mandalo o borralo (Ctrl+C) para cambiar de modelo.");
+  if (p.menu) return t("Puede haber un menú abierto en la terminal. Cerralo (Esc) para cambiar de modelo.");
   return null;
 }
 
@@ -1834,10 +1836,10 @@ function renderModel(s) {
   const known = s.model || s.modelChoice;
   const block = modelBlock(s);
   for (const chip of s.modelChips) {
-    chip.querySelector(".model-name").textContent = known ? modelName(known) : "Modelo";
+    chip.querySelector(".model-name").textContent = known ? modelName(known) : t("Modelo");
     chip.classList.toggle("unknown", !known);
     chip.classList.toggle("blocked", !!block);
-    chip.title = block ?? (isRunning(s) ? "Cambiar de modelo" : "Modelo para la próxima vez que se lance");
+    chip.title = block ?? (isRunning(s) ? t("Cambiar de modelo") : t("Modelo para la próxima vez que se lance"));
   }
 }
 
@@ -1846,8 +1848,8 @@ function openModelMenu(s, chip) {
   const block = modelBlock(s);
   const current = modelFamily(s.model || s.modelChoice);
   showMenu(0, 0, [
-    { header: "Modelo" },
-    block ? { note: block } : !isRunning(s) ? { note: "Se aplica la próxima vez que se lance la sesión." } : null,
+    { header: t("Modelo") },
+    block ? { note: block } : !isRunning(s) ? { note: t("Se aplica la próxima vez que se lance la sesión.") } : null,
     ...CLAUDE_MODELS.map((m) => ({
       label: modelName(m.alias),
       hint: m.alias === current ? "✓" : "",
@@ -1932,7 +1934,7 @@ const checkUpdates = createUpdater({
   }),
   launch: (cli, target) => addSession({
     agent: cli + "-update", update: { cli, target }, cwd: homeDir,
-    name: "Actualizar " + cliNames[cli],
+    name: (language === "en" ? "Update " : "Actualizar ") + cliNames[cli],
   }),
 });
 
@@ -1988,9 +1990,9 @@ async function closeSession(id, { confirm = true } = {}) {
   if (!sessions.has(id)) return;
   if (isRunning(s)) {
     if (confirm) {
-      const note = s.workspace?.source ? "\nSe conservan el worktree, la rama y sus cambios." : "";
-      const ok = await ask(`«${s.name}» sigue en ejecución. ¿Cerrar la sesión?${note}`, {
-        title: "Cerrar sesión", kind: "warning", okLabel: "Cerrar", cancelLabel: "Cancelar",
+      const note = s.workspace?.source ? (language === "en" ? "\nThe worktree, branch and changes will be kept." : "\nSe conservan el worktree, la rama y sus cambios.") : "";
+      const ok = await ask(language === "en" ? `“${s.name}” is still running. Close the session?${note}` : `«${s.name}» sigue en ejecución. ¿Cerrar la sesión?${note}`, {
+        title: t("Cerrar sesión"), kind: "warning", okLabel: t("Cerrar"), cancelLabel: t("Cancelar"),
       });
       if (!ok) return;
     }
@@ -2062,18 +2064,24 @@ const usageLevel = (used) => (used >= USAGE_CRITICAL ? "critical" : used >= USAG
 /** "Se reinicia hoy a las 18:30 (en 2 h 10 min)". */
 function resetText(resetsAt) {
   const date = new Date(resetsAt * 1000);
-  const time = date.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+  const time = date.toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" });
   const day = date.toDateString() === new Date().toDateString()
-    ? "hoy"
-    : `el ${date.toLocaleDateString("es", { weekday: "long", day: "numeric", month: "numeric" })}`;
+    ? (language === "en" ? "today" : "hoy")
+    : `${language === "en" ? "on" : "el"} ${date.toLocaleDateString(language, { weekday: "long", day: "numeric", month: "numeric" })}`;
   const minutes = Math.max(1, Math.round((date - Date.now()) / 60000));
   const [d, hours, min] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60), minutes % 60];
   const left = d ? `${d} d ${hours} h` : hours ? `${hours} h ${min} min` : `${min} min`;
+  if (language === "en") return `Resets ${day} at ${time} (in ${left})`;
   return `Se reinicia ${day} a las ${time} (en ${left})`;
 }
 
 function agoText(at) {
   const minutes = Math.floor((Date.now() - at) / 60000);
+  if (language === "en") {
+    if (minutes < 1) return "updated just now";
+    const elapsed = minutes < 60 ? `${minutes} min` : minutes < 1440 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} d`;
+    return `updated ${elapsed} ago`;
+  }
   if (minutes < 1) return "actualizado recién";
   if (minutes < 60) return `actualizado hace ${minutes} min`;
   const hours = Math.floor(minutes / 60);
@@ -2088,16 +2096,16 @@ function usageItems(s) {
   const context = sessionContext(s);
   if (context != null) {
     items.push({
-      group: "Esta sesión", label: "Contexto", used: context,
-      title: `Contexto usado por «${s.name}»: ${percent(context)}`,
+      group: t("Esta sesión"), label: t("Contexto"), used: context,
+      title: language === "en" ? `Context used by “${s.name}”: ${percent(context)}` : `Contexto usado por «${s.name}»: ${percent(context)}`,
     });
   }
   for (const { key, label, name } of ACCOUNT_WINDOWS) {
     const w = accountWindow(key);
     if (!w) continue;
     items.push({
-      group: "Cuenta", label, used: w.used, stale: !w.live,
-      title: `${name}: ${percent(w.used)}\n${resetText(w.resetsAt)}\n${agoText(w.at)}`,
+      group: t("Cuenta"), label: t(label), used: w.used, stale: !w.live,
+      title: `${t(name)}: ${percent(w.used)}\n${resetText(w.resetsAt)}\n${agoText(w.at)}`,
     });
   }
   return items;
@@ -2120,7 +2128,7 @@ const usageAlert = (items) => items.filter((i) => i.used >= USAGE_ALERT).sort((a
 
 function renderUsage() {
   const items = usageItems(sessions.get(activeId));
-  const sections = ["Esta sesión", "Cuenta"].map((group) => {
+  const sections = [t("Esta sesión"), t("Cuenta")].map((group) => {
     const rows = items.filter((i) => i.group === group);
     if (!rows.length) return null;
     return h("section", {}, h("h3", { textContent: group }), ...rows.map(usageRow));
@@ -2131,7 +2139,7 @@ function renderUsage() {
   const alert = usageAlert(items);
   filesToggle.classList.toggle("alert", !!alert);
   filesToggle.classList.toggle("critical", !!alert && alert.used >= USAGE_CRITICAL);
-  const action = `${filesOpen ? "Ocultar" : "Mostrar"} archivos y uso (Ctrl+Shift+E)`;
+  const action = t(filesOpen ? "Ocultar archivos y uso (Ctrl+Shift+E)" : "Mostrar archivos y uso (Ctrl+Shift+E)");
   filesToggle.title = alert ? `${action}\n${alert.title}` : action;
   if (mini) renderMiniUsage();
 }
@@ -2188,11 +2196,11 @@ function raiseAttention(s, reason, detail) {
   const agent = agentLabel(s.agent);
   const where = basename(s.cwd);
   const body =
-    reason === "permission" ? `${agent} pide permiso${detail ? `: ${detail}` : ""}`
-    : reason === "input" ? `${agent} necesita tu respuesta${detail ? `: ${detail}` : ""}`
-    : reason === "error" ? `${agent} se detuvo por un error · ${where}`
-    : reason === "done" ? `${agent} terminó · ${where}`
-    : `${agent} está esperando tu respuesta · ${where}`;
+    reason === "permission" ? `${agent} ${language === "en" ? "needs permission" : "pide permiso"}${detail ? `: ${detail}` : ""}`
+    : reason === "input" ? `${agent} ${language === "en" ? "needs your response" : "necesita tu respuesta"}${detail ? `: ${detail}` : ""}`
+    : reason === "error" ? `${agent} ${language === "en" ? "stopped due to an error" : "se detuvo por un error"} · ${where}`
+    : reason === "done" ? `${agent} ${language === "en" ? "finished" : "terminó"} · ${where}`
+    : `${agent} ${language === "en" ? "is waiting for your response" : "está esperando tu respuesta"} · ${where}`;
   invoke("notify", { id: s.id, title: s.name, body }).catch(() => {});
 }
 
@@ -2461,6 +2469,33 @@ window.addEventListener("wheel", (e) => {
 // en su terminal. Al salir vuelve todo como estaba (tamaño, posición, columnas).
 
 const appWindow = getCurrentWindow();
+const windowBar = $("#window-bar");
+if (IS_WINDOWS) {
+  const minimizeButton = $("#window-min");
+  const maximizeButton = $("#window-max");
+  const dragRegion = $("#window-drag");
+  async function updateMaximizeButton() {
+    const maximized = await appWindow.isMaximized();
+    maximizeButton.textContent = maximized ? "\uE923" : "\uE922";
+    maximizeButton.title = maximized ? t("Restaurar") : t("Maximizar");
+    maximizeButton.setAttribute("aria-label", maximizeButton.title);
+  }
+  async function toggleMaximize() {
+    if (await appWindow.isMaximized()) await appWindow.unmaximize();
+    else await appWindow.maximize();
+  }
+  minimizeButton.onclick = () => appWindow.minimize();
+  maximizeButton.onclick = toggleMaximize;
+  dragRegion.ondblclick = toggleMaximize;
+  $("#window-close").onclick = () => appWindow.close();
+  appWindow.setDecorations(false).then(() => {
+    minimizeButton.before(filesToggle);
+    windowBar.hidden = false;
+    updateMaximizeButton();
+    appWindow.onResized(updateMaximizeButton);
+    document.addEventListener("languagechange", updateMaximizeButton);
+  }).catch(console.error);
+}
 const miniBar = $("#mini-bar");
 const miniNext = $("#mini-next");
 /** Mientras está activo: lo necesario para volver ({ view, weights, activeId, bounds }). */
@@ -2514,16 +2549,16 @@ function miniSync() {
 /** Qué está pasando en la sesión, en una línea (barra del modo mini y mascota). */
 function statusText(s) {
   if (miniRank(s) !== null || (s.status === "waiting" && s.wait)) {
-    const status = WAIT_LABEL[s.wait] ?? "Esperando tu respuesta";
+    const status = t(WAIT_LABEL[s.wait]) ?? t("Esperando tu respuesta");
     return s.waitDetail && s.wait !== "done" ? `${status}: ${s.waitDetail}` : status;
   }
-  return s.status === "working" ? (s.title || "Trabajando…") : STATUS_LABEL[s.status] ?? "";
+  return s.status === "working" ? (s.title || t("Trabajando…")) : t(STATUS_LABEL[s.status]) ?? "";
 }
 
 function renderMiniBar(s, queue) {
   miniBar.classList.toggle("urgent", !!s && miniRank(s) === 0);
   $("#mini-logo").replaceChildren(s ? logoEl(s.agent) : "");
-  $("#mini-name").textContent = s?.name ?? "Sin sesiones en curso";
+  $("#mini-name").textContent = s?.name ?? t("Sin sesiones en curso");
   const status = s ? statusText(s) : "";
   $("#mini-status").textContent = status;
   $("#mini-status").title = status;
@@ -2534,8 +2569,8 @@ function renderMiniBar(s, queue) {
   renderMiniUsage();
   const others = queue.filter((o) => o !== s);
   miniNext.hidden = others.length === 0;
-  miniNext.textContent = `+${others.length} esperando`;
-  miniNext.title = `Ir a ${others.map((o) => `«${o.name}»`).join(", ")}`;
+  miniNext.textContent = language === "en" ? `+${others.length} waiting` : `+${others.length} esperando`;
+  miniNext.title = `${language === "en" ? "Go to" : "Ir a"} ${others.map((o) => `«${o.name}»`).join(", ")}`;
 }
 
 /** Área de trabajo del monitor donde está la ventana (en píxeles físicos). */
@@ -2611,7 +2646,7 @@ async function exitMini() {
   applyZoom(savedZoom());
 
   await appWindow.setAlwaysOnTop(false);
-  await appWindow.setDecorations(true);
+  if (windowBar.hidden) await appWindow.setDecorations(true);
   await appWindow.setMinSize(new LogicalSize(760, 480));
   const { position, size, maximized } = state.bounds;
   // Primero la posición: si el modo mini quedó en un monitor con otra escala, Windows
@@ -2697,7 +2732,7 @@ function setPet(on) {
   store.set("pet", on ? "1" : "0");
   petBtn.classList.toggle("on", on);
   petBtn.setAttribute("aria-pressed", String(on));
-  petBtn.title = on ? "Mascota: cambiarla o cerrarla" : "Elegir una mascota";
+  petBtn.title = on ? t("Mascota: cambiarla o cerrarla") : t("Elegir una mascota");
   invoke("set_pet", { on }).catch((err) => console.error("mascota:", err));
 }
 
@@ -2737,13 +2772,13 @@ function pickPet(id) {
 function showPetMenu(x, y) {
   const current = petOn ? petKind(store.get("petKind")).id : null;
   showMenu(x, y, [
-    { header: "Mascota" },
+    { header: t("Mascota") },
     ...PET_KINDS.map((kind) => ({
       label: kind.label,
       color: kind.id === current ? "var(--accent)" : "transparent",
       action: () => pickPet(kind.id),
     })),
-    ...(petOn ? [{ separator: true }, { label: "Cerrar mascota", action: () => setPet(false) }] : []),
+    ...(petOn ? [{ separator: true }, { label: t("Cerrar mascota"), action: () => setPet(false) }] : []),
   ]);
 }
 
@@ -2778,11 +2813,11 @@ function agentCard(agent, onPick) {
   const card = h("button", { type: "button", className: "agent-card" },
     logoEl(agent.id),
     h("span", { className: "agent-label", textContent: agent.label }),
-    agent.available ? null : h("span", { className: "agent-missing", textContent: "no instalado" }),
+    agent.available ? null : h("span", { className: "agent-missing", textContent: t("no instalado") }),
   );
   card.dataset.agent = agent.id;
   card.disabled = !agent.available;
-  card.title = agent.path ?? (agent.available ? "" : "No se encontró en el PATH");
+  card.title = agent.path ?? (agent.available ? "" : t("No se encontró en el PATH"));
   card.addEventListener("click", () => onPick(agent.id));
   return card;
 }
@@ -2790,7 +2825,7 @@ function agentCard(agent, onPick) {
 function pick(id) {
   pickedAgent = id;
   for (const card of picker.children) card.classList.toggle("picked", card.dataset.agent === id);
-  fName.placeholder = id ? agentLabel(id) : "Sin agentes disponibles";
+  fName.placeholder = id ? agentLabel(id) : t("Sin agentes disponibles");
 }
 
 /**
@@ -2815,7 +2850,7 @@ function openDialog(agentId, cwd, groupId, name, placement = null) {
   fError.hidden = true;
   fCwd.value = cwd || store.get("lastCwd", fCwd.value);
   fGroup.replaceChildren(
-    h("option", { value: "", textContent: "Sin grupo" }),
+    h("option", { value: "", textContent: t("Sin grupo") }),
     ...groups.map((g) => h("option", { value: g.id, textContent: g.name })),
   );
   fGroup.value = groupId ?? "";
@@ -2830,14 +2865,14 @@ $("#new-btn").addEventListener("click", () => openDialog());
 $("#new-group-btn").addEventListener("click", () => startGroupRename(createGroup()));
 $("#f-cancel").addEventListener("click", () => dialog.close());
 $("#f-browse").addEventListener("click", async () => {
-  const dir = await pickFolder({ directory: true, defaultPath: fCwd.value || undefined, title: "Carpeta de trabajo" });
+  const dir = await pickFolder({ directory: true, defaultPath: fCwd.value || undefined, title: t("Carpeta de trabajo") });
   if (typeof dir === "string") fCwd.value = dir;
 });
 
 $("#new-form").addEventListener("submit", (e) => {
   e.preventDefault();
   if (!pickedAgent) {
-    fError.textContent = "No hay agentes ni terminales disponibles.";
+    fError.textContent = t("No hay agentes ni terminales disponibles.");
     fError.hidden = false;
     return;
   }
@@ -2869,10 +2904,10 @@ $("#palette").addEventListener("close", () => {
   if (!$("#palette").open) attentionOpen = false;
 });
 function openAttention() {
-  palette.open("Bandeja de atención", () => pending().map(s => ({
+  palette.open(t("Bandeja de atención"), () => pending().map(s => ({
     key: s.id, label: s.name, detail: [statusText(s), basename(s.cwd)].join(" · "),
     action: () => select(s.id),
-  })), "Filtrar pendientes · Ctrl+Shift+J para ir al primero");
+  })), t("Filtrar pendientes · Ctrl+Shift+J para ir al primero"));
   attentionOpen = true;
 }
 waitingPill.onclick = openAttention;
@@ -2899,19 +2934,19 @@ function favoriteEntries() {
 }
 
 function openFavorites() {
-  palette.open("Proyectos favoritos", () => {
+  palette.open(t("Proyectos favoritos"), () => {
     const current = sessions.get(activeId);
     const entries = favoriteEntries();
     if (current && !current.ephemeral) entries.push({
-      label: "Guardar proyecto actual", detail: agentLabel(current.agent) + " · " + current.cwd,
+      label: t("Guardar proyecto actual"), detail: agentLabel(current.agent) + " · " + current.cwd,
       action: () => saveFavorite(current),
     });
-    entries.push({ label: "Agregar desde nueva sesión…", action: () => {
+    entries.push({ label: t("Agregar desde nueva sesión…"), action: () => {
       openDialog();
       $("#favorite").checked = true;
     } });
     for (const item of favorites()) entries.push({
-      label: "Quitar de favoritos", detail: item.cwd,
+      label: t("Quitar de favoritos"), detail: item.cwd,
       action: () => {
         store.set("favorites", JSON.stringify(favorites().filter(project => project.cwd !== item.cwd)));
         openFavorites();
@@ -2956,43 +2991,43 @@ async function showWorkspace(s) {
 }
 
 function openWorktrees() {
-  palette.open("Worktrees guardados", () => savedWorktrees().map(workspace => ({
+  palette.open(t("Worktrees guardados"), () => savedWorktrees().map(workspace => ({
     key: workspace.root, label: branchLabel(workspace), detail: workspace.root,
     action: () => {
       const existing = [...sessions.values()].find(s => s.workspace?.root === workspace.root);
       if (existing) return select(existing.id);
       addSession({ agent: "shell", name: basename(workspace.source), cwd: workspace.cwd, workspace });
     },
-  })), "Buscar por rama o carpeta…");
+  })), t("Buscar por rama o carpeta…"));
 }
 
 function openCommands() {
   closeFind();
   hideMenu();
   const current = sessions.get(activeId);
-  palette.open("Comandos", () => {
+  palette.open(t("Comandos"), () => {
     const items = [
-      { label: "Nueva sesión", detail: "Ctrl+Shift+T", action: () => openDialog() },
-      { label: "Proyectos favoritos", action: openFavorites },
-      { label: "Buscar actualizaciones de CLI", action: () => checkUpdates(true) },
-      { label: "Configuración · Apariencia", detail: IS_MAC ? "⌘," : "Ctrl+,", action: openSettings },
-      { label: "Worktrees guardados", action: openWorktrees },
-      { label: "Bandeja de atención", detail: "Ctrl+Shift+J · Ir al primero", action: openAttention },
-      { label: "Mostrar u ocultar archivos", detail: "Ctrl+Shift+E", action: () => setFilesOpen(!filesOpen) },
+      { label: t("Nueva sesión"), detail: "Ctrl+Shift+T", action: () => openDialog() },
+      { label: t("Proyectos favoritos"), action: openFavorites },
+      { label: t("Buscar actualizaciones de CLI"), action: () => checkUpdates(true) },
+      { label: t("Configuración · Apariencia"), detail: IS_MAC ? "⌘," : "Ctrl+,", action: openSettings },
+      { label: t("Worktrees guardados"), action: openWorktrees },
+      { label: t("Bandeja de atención"), detail: t("Ctrl+Shift+J · Ir al primero"), action: openAttention },
+      { label: t("Mostrar u ocultar archivos"), detail: "Ctrl+Shift+E", action: () => setFilesOpen(!filesOpen) },
     ];
     if (current) {
-      if (!current.ephemeral) items.push({ label: "Duplicar sesión", action: () => duplicate(current) });
-      if (!mini) items.push({ label: "Renombrar sesión", detail: "F2", action: () => startRename(current.id) });
-      if (!current.paused) items.push({ label: "Buscar en terminal", detail: "Ctrl+F", action: () => openFind(current) });
+      if (!current.ephemeral) items.push({ label: t("Duplicar sesión"), action: () => duplicate(current) });
+      if (!mini) items.push({ label: t("Renombrar sesión"), detail: "F2", action: () => startRename(current.id) });
+      if (!current.paused) items.push({ label: t("Buscar en terminal"), detail: "Ctrl+F", action: () => openFind(current) });
       items.push(
-        { label: "Alternar modo mini", detail: "Ctrl+Shift+M", action: () => toggleMini() },
+        { label: t("Alternar modo mini"), detail: "Ctrl+Shift+M", action: () => toggleMini() },
       );
     }
     return [...items, ...favoriteEntries(), ...flatIds().map(id => {
       const s = sessions.get(id);
       return { key: id, label: s.name, detail: agentLabel(s.agent) + " · " + s.cwd, action: () => select(id) };
     })];
-  }, "Buscar sesión, proyecto o acción…");
+  }, t("Buscar sesión, proyecto o acción…"));
 }
 
 $("#commands").onclick = openCommands;
@@ -3025,7 +3060,46 @@ async function init() {
 }
 
 $("#settings-open").onclick = openSettings;
-$("#settings-open").title = "Configuración (" + (IS_MAC ? "⌘," : "Ctrl+,") + ")";
+document.documentElement.lang = language;
+const refreshMarkup = translateMarkup(document.body);
+function updateSettingsTitle() {
+  $("#settings-open").title = `${t("Configuración")} (${IS_MAC ? "⌘," : "Ctrl+,"})`;
+}
+updateSettingsTitle();
+document.addEventListener("languagechange", () => {
+  refreshMarkup();
+  updateSettingsTitle();
+  renderNotifyToggle();
+  sidebarToggle.title = t(sidebarCollapsed ? "Expandir barra lateral (Ctrl+Shift+B)" : "Colapsar barra lateral (Ctrl+Shift+B)");
+  petBtn.title = t(petOn ? "Mascota: cambiarla o cerrarla" : "Elegir una mascota");
+  for (const session of sessions.values()) {
+    renderTab(session);
+    if (!session.pane) continue;
+    renderModel(session);
+    for (const button of session.pane.querySelectorAll(".pane-head-folder, .pane-folder")) {
+      const folder = button.dataset.action === "open-folder";
+      button.title = folder ? `${t("Abrir carpeta")}\n${session.cwd}` : t(MINI_TITLE);
+      button.setAttribute("aria-label", t(folder ? "Abrir carpeta de la sesión" : "Modo mini con esta sesión"));
+    }
+  }
+  for (const [selector, title] of [
+    [".tab-close", "Cerrar sesión"], [".group-add", "Nueva sesión en este grupo"],
+    [".group-dot", "Hay sesiones esperando tu respuesta"], [".split-divider", "Arrastrá para repartir el espacio"],
+    [".pane-head", "Arrastrá para mover esta columna"], [".pane-close:not(.pane-head-folder)", "Quitar de la vista (la sesión sigue abierta)"],
+  ]) {
+    for (const element of document.querySelectorAll(selector)) element.title = t(title);
+  }
+  for (const missing of document.querySelectorAll(".agent-missing")) {
+    missing.textContent = t("no instalado");
+    missing.closest(".agent-card").title = t("No se encontró en el PATH");
+  }
+  for (const button of document.querySelectorAll(".resume-panel")) button.textContent = t("Iniciar sesión");
+  updateEmpty();
+  updateWaitingPill();
+  renderFiles();
+  renderUsage();
+  schedulePetSync();
+});
 listen("open-settings", openSettings);
 document.addEventListener("keydown", (event) => {
   if (isZoomMod(event) && event.key === "," && !event.shiftKey && !event.altKey) {

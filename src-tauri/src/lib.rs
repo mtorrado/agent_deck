@@ -105,6 +105,10 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                window.set_icon(tauri::include_image!("icons/window.png"))?;
+            }
             notify::register(app.handle());
             app.manage(hooks::start(app.handle()));
             shell::register_context_menu();

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { SearchAddon } from "@xterm/addon-search";
 
 // Solo seguimos texto simple hasta el primer envío. Ante ediciones ambiguas,
@@ -49,7 +50,7 @@ export function createFinder(bar) {
       return;
     }
     const method = backward ? "findPrevious" : "findNext";
-    if (!session.search[method](query, { incremental })) status.textContent = "Sin resultados";
+    if (!session.search[method](query, { incremental })) status.textContent = t("Sin resultados");
   }
   function close() {
     if (!session) return;
@@ -115,7 +116,7 @@ export function createPalette(dialog) {
       };
       return row;
     }));
-    if (!matches.length) results.textContent = "Sin resultados";
+    if (!matches.length) results.textContent = t("Sin resultados");
     highlight(Math.max(0, matches.findIndex(item => item.key === previous)));
   }
   field.oninput = () => {
@@ -136,7 +137,7 @@ export function createPalette(dialog) {
     if (event.clientX < rect.left || event.clientX > rect.right ||
         event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
   };
-  function open(title, source, placeholder = "Filtrar…") {
+  function open(title, source, placeholder = t("Filtrar…")) {
     entries = source;
     dialog.querySelector("h2").textContent = title;
     field.placeholder = placeholder;

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 // Cada división conserva su proporción dentro del panel que la contiene.
 // Las hojas son identificadores de sesión (índices al guardar el espacio).
 export function mapPanels(node, visit) {
@@ -140,9 +141,9 @@ export function panelTarget(root, area, x, y) {
     const preview = Symbol("preview");
     const next = splitPanel(root, preview, placement);
     const dest = measurePanels(next).panels.get(preview);
-    const direction = axis === "x" ? (before ? "← Izquierda" : "Derecha →") : (before ? "↑ Arriba" : "↓ Abajo");
-    const span = axis === "x" ? "Columna completa" : "Fila completa";
-    const cell = axis === "x" ? "Celda de la fila" : "Celda de la columna";
+    const direction = axis === "x" ? (before ? t("← Izquierda") : t("Derecha →")) : (before ? t("↑ Arriba") : t("↓ Abajo"));
+    const span = axis === "x" ? t("Columna completa") : t("Fila completa");
+    const cell = axis === "x" ? t("Celda de la fila") : t("Celda de la columna");
     return {
       ...placement,
       label: band ? cell + " · " + direction : fullSpan ? span + " · " + direction : direction,
