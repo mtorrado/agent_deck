@@ -1134,10 +1134,10 @@ function treeFor(root) {
 
 function setFilesOpen(open) {
   filesOpen = open;
+  document.documentElement.classList.toggle("files-open", open);
   filesToggle.classList.toggle("on", open);
   filesToggle.setAttribute("aria-pressed", String(open));
   store.set("files", open ? "open" : "");
-  renderFiles();
   syncFiles();
 }
 
@@ -1154,9 +1154,7 @@ async function syncFiles() {
   renderUsage();
   const current = sessions.get(activeId);
   const root = filesOpen && !current?.starting ? current?.cwd || null : null;
-  // Encendido no alcanza: sin una sesión a la vista el panel no se muestra (estaría vacío).
-  document.documentElement.classList.toggle("files-open", !!root);
-  if (root === filesRoot) return;
+  if (root && root === filesRoot) return;
   filesRoot = root;
   pendingNew = null;
   renderFiles();
@@ -1192,8 +1190,14 @@ function renderFiles() {
   filesTitle.textContent = filesRoot ? basename(filesRoot) || filesRoot : t("Archivos");
   filesTitle.title = filesRoot ?? "";
   for (const id of ["#files-new-file", "#files-new-dir", "#files-refresh"]) $(id).disabled = !filesRoot;
+  const empty = $("#files-empty");
+  empty.hidden = !!filesRoot;
+  fileTreeEl.hidden = !filesRoot;
   if (!filesRoot) {
-    fileTreeEl.replaceChildren(h("p", { className: "file-note", textContent: t("Elegí una sesión para ver su carpeta.") }));
+    fileTreeEl.replaceChildren();
+    empty.querySelector("p").textContent = sessions.get(activeId)?.starting
+      ? t("Preparando carpeta…")
+      : t("No hay una sesión activa. Abrí o seleccioná una sesión para ver sus archivos.");
     return;
   }
   const rows = [];

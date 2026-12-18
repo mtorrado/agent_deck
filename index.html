@@ -46,10 +46,11 @@
       </header>
       <div class="new-row">
         <button id="new-btn" class="new-btn" title="Nueva sesión (Ctrl+Shift+T)">
-          <span class="plus">+</span><span class="label">Nueva sesión</span>
+          <svg class="plus" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2v8M2 6h8" /></svg>
+          <span class="label">Nueva sesión</span>
         </button>
         <button id="new-group-btn" class="new-btn icon-only" title="Nuevo grupo" aria-label="Nuevo grupo">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M12 11v5M9.5 13.5h5" /></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M12 10.5v5M9.5 13h5" /></svg>
         </button>
       </div>
       <nav id="tabs" aria-label="Sesiones"></nav>
@@ -111,6 +112,13 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
       </header>
+      <div id="files-empty" role="status" hidden>
+        <svg viewBox="0 0 56 48" aria-hidden="true">
+          <path d="M4 39V10a5 5 0 0 1 5-5h12l6 6h17a5 5 0 0 1 5 5v3" />
+          <path d="M9 43a5 5 0 0 1-4.9-6l3-14a5 5 0 0 1 4.9-4h36a4 4 0 0 1 3.9 5l-3.5 15a5 5 0 0 1-4.9 4Z" />
+        </svg>
+        <p></p>
+      </div>
       <div id="file-tree" role="tree"></div>
       <p id="files-error" class="files-error" hidden></p>
       <div id="usage" class="usage" hidden></div>

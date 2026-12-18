@@ -10,7 +10,9 @@ export function editAppearance(saved, system, save) {
   dialog.innerHTML = `
     <div class="ap-row">
       <h2 id="appearance-title">Configuración</h2>
-      <button class="head-btn" aria-label="Cerrar configuración">×</button>
+      <button class="head-btn" aria-label="Cerrar configuración">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
     </div>
     <div class="ap-row ap-language">
       <label for="app-language"><strong>Idioma</strong></label>
