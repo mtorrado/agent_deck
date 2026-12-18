@@ -67,18 +67,18 @@ pub fn run() {
             }
         }));
     }
-    #[cfg(any(target_os = "macos", windows))]
+    // En Windows el menú global también se adjunta a la mascota sin marco.
+    // La ventana principal ya ofrece Configuración y Ctrl+, en la interfaz.
+    #[cfg(target_os = "macos")]
     let builder = builder
         .menu(|app| {
             use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
             let menu = Menu::default(app)?;
-            // Tauri starts with the application menu on macOS and File on Windows.
             if let Some(parent) = menu.items()?.first().and_then(|item| item.as_submenu()).cloned() {
                 let settings = MenuItem::with_id(
                     app, "deck-settings", "Settings…", true, Some("CmdOrCtrl+Comma"),
                 )?;
-                let position = if cfg!(target_os = "macos") { 2 } else { 0 };
-                parent.insert_items(&[&settings, &PredefinedMenuItem::separator(app)?], position)?;
+                parent.insert_items(&[&settings, &PredefinedMenuItem::separator(app)?], 2)?;
             }
             Ok(menu)
         })
