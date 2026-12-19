@@ -2805,10 +2805,19 @@ const dialog = $("#new-dialog");
 const picker = $("#agent-picker");
 const fName = $("#f-name");
 const fCwd = $("#f-cwd");
+const fCwdError = $("#f-cwd-error");
 const fArgs = $("#f-args");
 const fError = $("#f-error");
 const fGroup = $("#f-group");
+const fOpen = $("#f-open");
 let pickedAgent = "claude";
+let pendingDirectoryCheck = null;
+
+function setFolderError(message = "", invalid = false) {
+  fCwd.setAttribute("aria-invalid", String(invalid));
+  fCwdError.hidden = !message;
+  fCwdError.textContent = message;
+}
 
 function agentCard(agent, onPick) {
   const card = h("button", { type: "button", className: "agent-card" },
@@ -2837,7 +2846,10 @@ function pick(id) {
 let dialogPlacement = null;
 function openDialog(agentId, cwd, groupId, name, placement = null) {
   if (dialog.open) {
-    if (cwd) fCwd.value = cwd;
+    if (cwd) {
+      fCwd.value = cwd;
+      setFolderError();
+    }
     return;
   }
   hideMenu();
@@ -2849,6 +2861,9 @@ function openDialog(agentId, cwd, groupId, name, placement = null) {
   fName.value = name ?? "";
   fArgs.value = "";
   fError.hidden = true;
+  setFolderError();
+  pendingDirectoryCheck = null;
+  fOpen.disabled = false;
   fCwd.value = cwd || store.get("lastCwd", fCwd.value);
   fGroup.replaceChildren(
     h("option", { value: "", textContent: t("Sin grupo") }),
@@ -2865,19 +2880,42 @@ function openDialog(agentId, cwd, groupId, name, placement = null) {
 $("#new-btn").addEventListener("click", () => openDialog());
 $("#new-group-btn").addEventListener("click", () => startGroupRename(createGroup()));
 $("#f-cancel").addEventListener("click", () => dialog.close());
+fCwd.addEventListener("input", () => setFolderError());
 $("#f-browse").addEventListener("click", async () => {
   const dir = await pickFolder({ directory: true, defaultPath: fCwd.value || undefined, title: t("Carpeta de trabajo") });
-  if (typeof dir === "string") fCwd.value = dir;
+  if (typeof dir === "string") {
+    fCwd.value = dir;
+    setFolderError();
+  }
 });
 
-$("#new-form").addEventListener("submit", (e) => {
+$("#new-form").addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (pendingDirectoryCheck) return;
   if (!pickedAgent) {
     fError.textContent = t("No hay agentes ni terminales disponibles.");
     fError.hidden = false;
     return;
   }
   const cwd = fCwd.value.trim();
+  fError.hidden = true;
+  setFolderError();
+  fOpen.disabled = true;
+  const check = invoke("is_directory", { path: cwd || homeDir }).catch(() => null);
+  pendingDirectoryCheck = check;
+  const valid = await check;
+  if (pendingDirectoryCheck !== check) return;
+  pendingDirectoryCheck = null;
+  fOpen.disabled = false;
+  if (!dialog.open || fCwd.value.trim() !== cwd) return;
+  if (!valid) {
+    const message = valid === null
+      ? t("No se pudo verificar la carpeta. Volvé a intentarlo.")
+      : t("La ruta debe apuntar a una carpeta existente y accesible.");
+    setFolderError(message, valid === false);
+    fCwd.focus();
+    return;
+  }
   if ($("#favorite").checked) {
     saveFavorite({ cwd: cwd || homeDir, agent: pickedAgent });
   }

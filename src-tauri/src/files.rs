@@ -198,6 +198,13 @@ pub fn copy_into(sources: Vec<String>, dest_dir: String) -> Result<Vec<String>, 
     Ok(created)
 }
 
+#[tauri::command]
+pub async fn is_directory(path: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || Path::new(&path).is_dir())
+        .await
+        .map_err(err)
+}
+
 /// Carpeta para una sesión nueva a partir de algo soltado en la barra lateral:
 /// la carpeta misma, o la que contiene al archivo. `None` si la ruta no existe.
 #[tauri::command]

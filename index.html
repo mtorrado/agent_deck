@@ -148,13 +148,14 @@
           <input id="f-name" type="text" autocomplete="off" spellcheck="false" maxlength="60" />
         </label>
 
-        <label class="field">
-          <span>Carpeta de trabajo</span>
+        <div class="field">
+          <label for="f-cwd">Carpeta de trabajo</label>
           <div class="row">
-            <input id="f-cwd" type="text" autocomplete="off" spellcheck="false" />
+            <input id="f-cwd" type="text" autocomplete="off" spellcheck="false" aria-describedby="f-cwd-error" />
             <button id="f-browse" type="button" class="btn">Examinar…</button>
           </div>
-        </label>
+          <p id="f-cwd-error" class="error" role="alert" hidden></p>
+        </div>
 
         <label class="field" id="field-group">
           <span>Grupo</span>
@@ -167,12 +168,15 @@
         </label>
 
         <p class="workspace-note">Si el repositorio ya está en uso, la nueva sesión parte del commit actual en otra rama y worktree. Los cambios sin commit no se copian.</p>
-        <label><input id="favorite" type="checkbox"> Guardar carpeta y agente en favoritos</label>
-        <p id="f-error" class="error" hidden></p>
+        <label class="favorite-option">
+          <input id="favorite" type="checkbox">
+          <span>Guardar carpeta y agente en favoritos</span>
+        </label>
+        <p id="f-error" class="error" role="alert" hidden></p>
 
         <div class="actions">
           <button type="button" id="f-cancel" class="btn">Cancelar</button>
-          <button type="submit" class="btn primary">Abrir</button>
+          <button type="submit" id="f-open" class="btn primary">Abrir</button>
         </div>
       </form>
     </dialog>

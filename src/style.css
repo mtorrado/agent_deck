@@ -328,10 +328,11 @@ html:not(.sidebar-collapsed) #new-btn { min-height: calc(1lh + 18px); }
 
 .agent-card {
   width: 104px;
-  padding: 12px 6px 10px;
+  padding: 11px 6px;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -364,7 +365,7 @@ dialog .agent-grid { margin-bottom: 16px; }
 
 .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
 .field[hidden] { display: none; }
-.field > span { color: var(--muted); font-size: 12px; }
+.field > span, .field > label { color: var(--muted); font-size: 12px; }
 .field em { font-style: normal; opacity: 0.7; }
 .field input {
   width: 100%;
@@ -376,8 +377,18 @@ dialog .agent-grid { margin-bottom: 16px; }
   user-select: text;
 }
 .field input:focus { border-color: var(--accent); }
+#f-cwd[aria-invalid="true"] { border-color: var(--urgent); }
 .row { display: flex; gap: 8px; }
 .row input { flex: 1; min-width: 0; }
+.favorite-option { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.favorite-option input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: inherit;
+}
 
 .btn {
   padding: 7px 14px;
@@ -393,6 +404,7 @@ dialog .agent-grid { margin-bottom: 16px; }
 
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .error { margin: 0; color: var(--error, #d1343f); font-size: 12px; }
+#f-cwd-error { color: var(--urgent); line-height: 1.4; }
 
 .link-dialog { width: 460px; }
 .link-dialog .link-lead { margin: 0 0 8px; color: var(--muted); font-size: 12px; }

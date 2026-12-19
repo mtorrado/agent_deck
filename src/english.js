@@ -50,6 +50,8 @@ export const english = {
   "Se va a abrir en tu navegador:": "This will open in your browser:", "Copiar": "Copy",
   "Sin resultados": "No results", "Sin grupo": "No group", "Sin agentes disponibles": "No agents available",
   "No se encontró en el PATH": "Not found in PATH", "No hay agentes ni terminales disponibles.": "No agents or terminals available.",
+  "La ruta debe apuntar a una carpeta existente y accesible.": "Enter the path to an existing, accessible folder.",
+  "No se pudo verificar la carpeta. Volvé a intentarlo.": "Could not verify the folder. Try again.",
   "Guardar proyecto actual": "Save current project", "Agregar desde nueva sesión…": "Add from a new session…",
   "Quitar de favoritos": "Remove from favorites", "Bandeja de atención": "Attention inbox",
   "Filtrar pendientes · Ctrl+Shift+J para ir al primero": "Filter pending items · Ctrl+Shift+J to jump to the first",
