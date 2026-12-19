@@ -89,8 +89,7 @@ fn npm_prefix(path: &Path, real: &Path) -> Option<PathBuf> {
     }
     #[cfg(windows)]
     {
-        let entry = bin.join("node_modules/@openai/codex/bin/codex.js");
-        if real.extension()?.eq_ignore_ascii_case("cmd") && entry.is_file() {
+        if real.extension()?.eq_ignore_ascii_case("cmd") && agents::codex_npm_entry(path).is_some() {
             return Some(bin.to_owned());
         }
     }

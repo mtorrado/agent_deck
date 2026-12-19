@@ -62,6 +62,18 @@ pub fn command_line(agent: &str) -> Result<(String, Vec<String>), String> {
     })?;
     let args: Vec<String> = def.default_args.iter().map(|s| s.to_string()).collect();
 
+    // El lanzador de npm prepara el entorno y selecciona el paquete nativo.
+    // Ejecutarlo con Node evita que cmd.exe interprete argumentos de la sesión.
+    #[cfg(windows)]
+    if agent == "codex" {
+        if let Some(entry) = codex_npm_entry(&path) {
+            let local_node = path.with_file_name("node.exe");
+            let node = if local_node.is_file() { Some(local_node) } else { resolve("node") };
+            if let Some(node) = node {
+                return Ok(executable(node, vec![entry.to_string_lossy().into_owned()]));
+            }
+        }
+    }
     Ok(executable(path, args))
 }
 
@@ -79,6 +91,45 @@ pub fn executable(path: PathBuf, args: Vec<String>) -> (String, Vec<String>) {
     } else {
         (path_str, args)
     }
+}
+
+#[cfg(windows)]
+pub fn codex_npm_entry(shim: &Path) -> Option<PathBuf> {
+    if !shim.extension()?.eq_ignore_ascii_case("cmd") {
+        return None;
+    }
+    let js = shim.parent()?.join("node_modules/@openai/codex/bin/codex.js");
+    js.is_file().then_some(js)
+}
+
+// El PATH heredado de Codex Desktop puede anteponer su ejecutable interno.
+// Conservá el orden entre instalaciones del CLI independientes.
+#[cfg(windows)]
+fn codex_for_terminal(candidates: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    let mut fallback = None;
+    for candidate in candidates {
+        let dir = candidate.parent()?;
+        let desktop = dir.ends_with("app/resources")
+            || dir.parent().is_some_and(|p| p.ends_with("OpenAI/Codex/bin"));
+        if !desktop {
+            return Some(candidate);
+        }
+        fallback.get_or_insert(candidate);
+    }
+    // Incluso las ventanas abiertas antes de instalar el CLI pueden encontrarlo.
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let standalone = PathBuf::from(local).join("Programs/OpenAI/Codex/bin/codex.exe");
+        if standalone.is_file() {
+            return Some(standalone);
+        }
+    }
+    if let Some(roaming) = std::env::var_os("APPDATA") {
+        let npm = PathBuf::from(roaming).join("npm/codex.cmd");
+        if npm.is_file() && codex_npm_entry(&npm).is_some() {
+            return Some(npm);
+        }
+    }
+    fallback
 }
 
 /// Busca un ejecutable por nombre en el PATH (o lo valida si ya es una ruta).
@@ -113,9 +164,14 @@ pub fn resolve(name: &str) -> Option<PathBuf> {
         return with_exts(as_path);
     }
     let path_var = std::env::var_os("PATH")?;
-    std::env::split_paths(&path_var)
+    let mut candidates = std::env::split_paths(&path_var)
         .filter(|dir| !dir.as_os_str().is_empty())
-        .find_map(|dir| with_exts(&dir.join(name)))
+        .filter_map(|dir| with_exts(&dir.join(name)));
+    #[cfg(windows)]
+    if name == "codex" {
+        return codex_for_terminal(candidates);
+    }
+    candidates.next()
 }
 
 /// Las apps gráficas de macOS (abiertas desde Finder o el Dock) arrancan con un PATH
@@ -195,6 +251,20 @@ mod tests {
         for id in ["custom", "claude-update", "codex-update", "arbitrary-program"] {
             assert!(command_line(id).unwrap_err().contains("Agente desconocido"));
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn codex_prefers_cli_over_desktop_but_respects_cli_order() {
+        use super::codex_for_terminal;
+        use std::path::PathBuf;
+        let candidates = [
+            r"C:\WindowsApps\OpenAI.Codex_1\app\resources\codex.exe",
+            r"C:\Local\OpenAI\Codex\bin\0123\codex.exe",
+            r"C:\My Tools\npm\codex.cmd",
+            r"C:\Tools\codex.exe",
+        ].map(PathBuf::from);
+        assert_eq!(codex_for_terminal(candidates.into_iter()), Some(PathBuf::from(r"C:\My Tools\npm\codex.cmd")));
     }
 
     #[test]

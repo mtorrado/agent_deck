@@ -186,11 +186,13 @@ fn start_session(
     for marker in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"] {
         cmd.env_remove(marker);
     }
+    // El panel es xterm.js también sobre ConPTY. El proceso padre puede
+    // ser una app gráfica sin TERM o una tarea que heredó TERM=dumb.
+    cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     // Una app abierta desde Finder no trae las variables de una terminal.
     #[cfg(not(windows))]
     {
-        cmd.env("TERM", "xterm-256color");
         if std::env::var_os("LANG").is_none() {
             cmd.env("LANG", "en_US.UTF-8");
         }

@@ -966,7 +966,7 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; }
 }
 .files-error[hidden] { display: none; }
 
-/* ───────── Uso de Claude: contexto de la sesión y límites de la cuenta ───────── */
+/* ───────── Uso del agente: contexto de la sesión y límites de la cuenta ───────── */
 
 .usage { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
 .usage[hidden] { display: none; }
@@ -988,8 +988,6 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; }
 .usage-row.warn .usage-value { color: var(--attention); font-weight: 600; }
 .usage-row.critical .usage-bar i { background: var(--urgent); }
 .usage-row.critical .usage-value { color: var(--urgent); font-weight: 600; }
-/* Valor guardado de la ejecución anterior, todavía sin confirmar. */
-.usage-row.stale { opacity: 0.55; }
 
 /* Punto sobre el botón del panel: algo pasó el 80%. */
 #files-toggle { position: relative; }

@@ -1,4 +1,5 @@
 import { language, translateMarkup, t } from "./i18n.js";
+import { codexArgs, codexUsage, currentUsage } from "./usage.js";
 import { cliNames, createUpdater, verification } from "./updates.js";
 import { effective, paint, persist, readAppearance } from "./appearance.js";
 import { editAppearance } from "./appearance-editor.js";
@@ -1431,8 +1432,7 @@ function addSession(def, { start = true, group = root, placement = null } = {}) 
     // hooked: llegan hooks de Claude Code; wait: por qué espera (ver raiseAttention).
     // waitDetail / waitAt: detalle y momento del último aviso (ver raiseAttention).
     hooked: false, wait: null, waitDetail: "", waitAt: 0, pendingPermission: null,
-    // context: porcentaje de contexto usado (lo informa el statusLine de Claude), o null.
-    context: null,
+    usage: null,
     // model: el que informa Claude; modelChoice: alias elegido en el combo (se guarda).
     model: "", modelChoice: def.modelChoice || "", modelSwitching: false, prompt: emptyPrompt(), modelChips: [],
     // ephemeral: pestaña de un solo uso, que no se guarda (p. ej. la de `claude update`).
@@ -1458,6 +1458,7 @@ function addSession(def, { start = true, group = root, placement = null } = {}) 
 /** Argumentos de lanzamiento, agregando los de reanudación propios de cada CLI. */
 function launchArgs(s, resume) {
   const own = s.args;
+  if (s.agent === "codex") return codexArgs(own);
   // Si el usuario ya eligió cómo retomar, no interferir.
   if (/(^|\s)(-c|-r|--continue|--resume|--session-id|--conversation)(\s|=|$)/.test(own)) return own;
   if (s.agent === "claude") {
@@ -1478,7 +1479,7 @@ function launch(s, resume) {
   s.status = "working";
   s.code = null;
   s.prompt = emptyPrompt();
-  s.context = null;
+  s.usage = null;
   s.starting = true;
   renderTab(s);
   renderUsage();
@@ -1619,6 +1620,23 @@ function startSession(s, resume) {
     send(data);
   };
   term.onData(input);
+  if (s.agent === "codex") {
+    // Leer después de que xterm haya aplicado las secuencias de control.
+    // Agrupar redibujados del spinner y no reconstruir el panel en cada tecla.
+    let pending = false;
+    term.onWriteParsed(() => {
+      if (pending) return;
+      pending = true;
+      setTimeout(() => {
+        pending = false;
+        if (!sessions.has(id) || !isRunning(s) || s.term !== term) return;
+        const report = codexUsage(term);
+        if (JSON.stringify(report) === JSON.stringify(s.usage)) return;
+        s.usage = report;
+        if (id === activeId) renderUsage();
+      }, 150);
+    });
+  }
   term.onResize(({ cols, rows }) => invoke("resize_session", { id, cols, rows }).catch(() => {}));
   term.attachCustomKeyEventHandler((e) => {
     const key = e.key.toLowerCase();
@@ -2027,11 +2045,9 @@ $("#resume-all").addEventListener("click", () => {
   if (saved.length) select(saved[0].id);
 });
 
-// ───────────────────── Uso de Claude ─────────────────────
-// Llega por el `statusLine` de Claude Code. El contexto es de cada sesión; las
-// ventanas de 5 horas y semanal son de la cuenta: iguales para todas las pestañas.
-// Se ven al pie del panel de archivos; si algo pasa el 80%, además se marca el botón
-// del panel (por si está cerrado) y se avisa en la barra del modo mini.
+// ───────────────────── Uso de la sesión activa ─────────────────────
+// Claude entrega statusLine por evento. Codex muestra el saldo en el pie.
+// No persistir ni compartir porcentajes entre terminales o cuentas.
 
 const USAGE_WARN = 70;
 const USAGE_ALERT = 80;
@@ -2041,26 +2057,6 @@ const ACCOUNT_WINDOWS = [
   { key: "sevenDay", label: "Semana", name: "Límite semanal" },
 ];
 const usageEl = $("#usage");
-
-/** Último dato de cada ventana: { used, resetsAt (s), at (ms), live (llegó en esta ejecución) }. */
-const account = {};
-try {
-  const saved = JSON.parse(store.get("accountUsage", "{}"));
-  for (const { key } of ACCOUNT_WINDOWS) if (saved[key]) account[key] = { ...saved[key], live: false };
-} catch { /* se ignora */ }
-
-/** El dato de una ventana, o null si no hay o ya se reinició. */
-const accountWindow = (key) => (account[key]?.resetsAt * 1000 > Date.now() ? account[key] : null);
-
-function updateAccount(key, next) {
-  if (!next || next.resetsAt * 1000 <= Date.now()) return;
-  const prev = account[key];
-  // Dentro de una misma ventana el uso solo sube: una sesión quieta puede repetir un
-  // valor viejo, y no tiene que pisar al más nuevo.
-  const used = prev?.resetsAt === next.resetsAt ? Math.max(prev.used, next.used) : next.used;
-  account[key] = { used, resetsAt: next.resetsAt, at: Date.now(), live: true };
-  store.set("accountUsage", JSON.stringify(account));
-}
 
 const percent = (used) => `${Math.round(used)}%`;
 const usageLevel = (used) => (used >= USAGE_CRITICAL ? "critical" : used >= USAGE_WARN ? "warn" : "");
@@ -2092,12 +2088,11 @@ function agoText(at) {
   return hours < 24 ? `actualizado hace ${hours} h` : `actualizado hace ${Math.floor(hours / 24)} d`;
 }
 
-const sessionContext = (s) => (s && isRunning(s) ? s.context : null);
-
-/** Todo lo que hay para mostrar sobre la sesión `s` y la cuenta. */
 function usageItems(s) {
+  const usage = s && isRunning(s) ? currentUsage(s.agent, s.usage) : null;
+  if (!usage) return [];
   const items = [];
-  const context = sessionContext(s);
+  const { context } = usage;
   if (context != null) {
     items.push({
       group: t("Esta sesión"), label: t("Contexto"), used: context,
@@ -2105,17 +2100,19 @@ function usageItems(s) {
     });
   }
   for (const { key, label, name } of ACCOUNT_WINDOWS) {
-    const w = accountWindow(key);
+    const w = usage[key];
     if (!w) continue;
+    const title = [`${agentLabel(s.agent)} · ${t(name)}: ${percent(w.used)}`];
+    if (w.resetsAt) title.push(resetText(w.resetsAt));
+    if (s.usage.at) title.push(agoText(s.usage.at));
     items.push({
-      group: t("Cuenta"), label: t(label), used: w.used, stale: !w.live,
-      title: `${t(name)}: ${percent(w.used)}\n${resetText(w.resetsAt)}\n${agoText(w.at)}`,
+      group: t("Cuenta"), label: t(label), used: w.used, title: title.join("\n"),
     });
   }
   return items;
 }
 
-function usageRow({ label, used, title, stale }) {
+function usageRow({ label, used, title }) {
   const fill = h("i");
   fill.style.width = `${Math.min(100, Math.max(0, used))}%`;
   const row = h("div", { className: `usage-row ${usageLevel(used)}`, title },
@@ -2123,7 +2120,6 @@ function usageRow({ label, used, title, stale }) {
     h("span", { className: "usage-bar" }, fill),
     h("span", { className: "usage-value", textContent: percent(used) }),
   );
-  row.classList.toggle("stale", !!stale);
   return row;
 }
 
@@ -2131,11 +2127,13 @@ function usageRow({ label, used, title, stale }) {
 const usageAlert = (items) => items.filter((i) => i.used >= USAGE_ALERT).sort((a, b) => b.used - a.used)[0] ?? null;
 
 function renderUsage() {
-  const items = usageItems(sessions.get(activeId));
+  const session = sessions.get(activeId);
+  const items = usageItems(session);
   const sections = [t("Esta sesión"), t("Cuenta")].map((group) => {
     const rows = items.filter((i) => i.group === group);
     if (!rows.length) return null;
-    return h("section", {}, h("h3", { textContent: group }), ...rows.map(usageRow));
+    const heading = group === t("Cuenta") ? `${group} · ${agentLabel(session.agent)}` : group;
+    return h("section", {}, h("h3", { textContent: heading }), ...rows.map(usageRow));
   }).filter(Boolean);
   usageEl.replaceChildren(...sections);
   usageEl.hidden = sections.length === 0;
@@ -2160,11 +2158,9 @@ function renderMiniUsage() {
 
 listen("agent-status", ({ payload }) => {
   const s = sessions.get(payload.id);
-  if (!s || !isRunning(s)) return;
-  s.context = payload.context;
-  updateAccount("fiveHour", payload.fiveHour);
-  updateAccount("sevenDay", payload.sevenDay);
-  renderUsage();
+  if (s?.agent !== "claude" || !isRunning(s)) return;
+  s.usage = { ...payload, at: Date.now() };
+  if (s.id === activeId) renderUsage();
 });
 
 // Los textos de "en 2 h 10 min" envejecen, y las ventanas vencidas se ocultan.
@@ -2326,6 +2322,7 @@ listen("session-exit", async ({ payload }) => {
     return;
   }
   s.status = "exited";
+  s.usage = null;
   s.code = payload.code;
   saveState();
   s.attention = false;
