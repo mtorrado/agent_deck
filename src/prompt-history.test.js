@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { locatePrompt, responsePreview, visiblePrompt } from "./prompt-history.js";
+import { lastCodexPrompt, locatePrompt, responsePreview, visiblePrompt } from "./prompt-history.js";
 
 function screen(lines, cursorY = 0, cursorX = 20) {
   const rows = lines.map(value => ({
@@ -40,4 +40,23 @@ test("La respuesta termina antes del siguiente mensaje y conserva palabras envue
 test("El pie de Codex y los separadores no son respuestas", () => {
   const { active } = screen(["› Hola", "────", "  Context 27% used", "  ? for shortcuts"]).buffer;
   assert.equal(responsePreview(active, "codex", 0), "");
+});
+
+test("Codex mueve el texto pegado por encima del editor al enviar", () => {
+  const empty = screen(["", "› Ask Codex to do anything", "  Context 0% used"], 1, 2);
+  assert.equal(lastCodexPrompt(empty.buffer.active), undefined);
+  const { active } = screen([
+    "› Anterior", "• Listo", "", "› Revisá esta carpeta", "  y el archivo", "",
+    "• Respuesta de prueba local", "", "  Worked for <1s • 20:39", "",
+    "› Ask Codex to do anything", "  Context 0% used",
+  ], 10, 2).buffer;
+  const sent = lastCodexPrompt(active);
+  assert.deepEqual(sent, { text: "Revisá esta carpeta\ny el archivo", first: 3, end: 4 });
+  assert.equal(responsePreview(active, "codex", sent.end), "Respuesta de prueba local");
+});
+
+test("Codex distingue dos envíos iguales del texto todavía en edición", () => {
+  const { active } = screen(["› Hola", "• Uno", "› Hola", "• Dos", "› Borrador"], 4).buffer;
+  assert.equal(lastCodexPrompt(active).first, 2);
+  assert.equal(lastCodexPrompt({ ...active, cursorY: 2 }).first, 0);
 });

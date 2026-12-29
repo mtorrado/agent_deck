@@ -41,6 +41,8 @@ test("Missing usage, expired windows and unsupported agents hide the panel", () 
 
 test("CLI overrides take precedence and resume arguments survive", () => {
   const explicit = "-c tui.status_line=[]";
-  assert.equal(codexArgs(explicit), explicit);
+  assert.equal(codexArgs(explicit), "--no-alt-screen " + explicit);
+  assert.equal(codexArgs("--no-alt-screen " + explicit), "--no-alt-screen " + explicit);
+  assert.ok(!codexArgs("-c tui.alternate_screen=always").includes("--no-alt-screen"));
   assert.ok(codexArgs("resume abcd").endsWith(" resume abcd"));
 });

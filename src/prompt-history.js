@@ -58,6 +58,30 @@ export function locatePrompt(buffer, agent, text, near) {
   }
 }
 
+// Codex mueve el mensaje al transcript y vuelve a dibujar el editor vacío.
+// ConPTY puede entregar ese cuadro antes de mostrar el pegado en el editor.
+export function lastCodexPrompt(buffer) {
+  const cursor = buffer.baseY + buffer.cursorY;
+  let editor = cursor;
+  while (editor >= buffer.baseY && !/^\s*›/.test(lineAt(buffer, editor))) editor--;
+  if (editor < buffer.baseY) return;
+  for (let first = editor - 1; first >= Math.max(0, editor - 120); first--) {
+    const match = /^\s*›\s+(.+)/.exec(lineAt(buffer, first));
+    if (!match) continue;
+    let text = match[1].trim();
+    if (!text || /^[/!]/.test(text)) return;
+    let end = first;
+    while (end + 1 < editor) {
+      const next = lineAt(buffer, end + 1);
+      if (!/^  \S/.test(next)) break;
+      const previous = lineAt(buffer, end);
+      text += (previous.endsWith(" ") ? " " : "\n") + next.slice(2).trimEnd();
+      end++;
+    }
+    return { text, first, end };
+  }
+}
+
 export function responsePreview(buffer, agent, row, stop = buffer.length) {
   const parts = [];
   let length = 0;
@@ -65,6 +89,7 @@ export function responsePreview(buffer, agent, row, stop = buffer.length) {
     const line = buffer.getLine(i);
     if (!line || (line.isWrapped && !parts.length)) continue;
     const text = lineAt(buffer, i).trimStart();
+    if (agent === "codex" && /^(?:Worked for |Working \(|← for agents)/.test(text)) break;
     if (line.isWrapped) {
       parts[parts.length - 1] += text;
       length += text.length;
@@ -117,6 +142,7 @@ export function createPromptHistory(session, host, palette) {
   let hideTimer;
   let responseTimer;
   let echoTimer;
+  let codexSubmission;
 
   function persist() {
     const key = historyKey(session);
@@ -339,6 +365,13 @@ export function createPromptHistory(session, host, palette) {
     const buffer = term.buffer.active;
     const visible = visiblePrompt(term, agent);
     const row = visible?.first ?? buffer.baseY + buffer.cursorY;
+    if (agent === "codex") {
+      const previous = lastCodexPrompt(buffer);
+      if (visible) recordVisible(visible);
+      codexSubmission = { previous, turn: visible ? current : null };
+      echoTimer = setTimeout(() => { codexSubmission = null; }, 3000);
+      return;
+    }
     if (agent === "claude") {
       pendingRow = row;
       provisional = null;
@@ -365,6 +398,27 @@ export function createPromptHistory(session, host, palette) {
     responseTimer = setTimeout(finish, 750);
   }
 
+  function syncCodex() {
+    if (!codexSubmission) return;
+    const { previous, turn } = codexSubmission;
+    const sent = lastCodexPrompt(term.buffer.active);
+    if (!sent || (previous && sent.first === previous.first && sent.text === previous.text)) return;
+    codexSubmission = null;
+    clearTimeout(echoTimer);
+    if (!turn) return recordVisible(sent);
+    anchor(turn, sent.first);
+    turn.extraLines = sent.end - sent.first;
+    updatePrompt(turn, sent.text);
+  }
+
+  function updatePrompt(turn, text) {
+    if (turn.text === text) return;
+    turn.text = text.slice(0, MAX_TEXT);
+    turn.tick.setAttribute("aria-label", turn.text.slice(0, 120));
+    if (previewed === turn) updateCard();
+    persist();
+  }
+
   function confirmed(text) {
     clearTimeout(echoTimer);
     clearTimeout(responseTimer);
@@ -378,18 +432,16 @@ export function createPromptHistory(session, host, palette) {
     const location = locatePrompt(buffer, agent, text, row);
     // UserPromptSubmit puede ser el primer hook de la sesión.
     if (provisional) {
-      provisional.text = text.trim().slice(0, MAX_TEXT);
-      provisional.tick.setAttribute("aria-label", provisional.text.slice(0, 120));
       anchor(provisional, location);
-      if (previewed === provisional) updateCard();
+      updatePrompt(provisional, text.trim());
       provisional = null;
-      persist();
     } else {
       add(text, location ?? row);
     }
   }
 
   function finish(message) {
+    syncCodex();
     if (!current) return;
     const buffer = term.buffer.active;
     const row = locatePrompt(buffer, agent, current.text, current.marker?.line ?? buffer.baseY + buffer.cursorY);
@@ -402,6 +454,7 @@ export function createPromptHistory(session, host, palette) {
   }
 
   function reset() {
+    codexSubmission = null;
     clearTimeout(echoTimer);
     clearTimeout(responseTimer);
     hide();
@@ -417,6 +470,7 @@ export function createPromptHistory(session, host, palette) {
   ticks.scrollTop = ticks.scrollHeight;
   highlight();
   term.onScroll(highlight);
+  if (agent === "codex") term.onWriteParsed(syncCodex);
   term.onResize(hide);
   return { submit, confirmed, finish, open, translate, hide, reset };
 }

@@ -1,7 +1,14 @@
 // Configuración exclusiva del proceso interactivo. No escribe en config.toml.
 export function codexArgs(args) {
-  if (args.includes("tui.status_line")) return args;
-  return ("-c tui.status_line=['context-used','five-hour-limit','weekly-limit'] " + args).trim();
+  // Las marcas de xterm sólo sobreviven en el buffer normal.
+  const options = [];
+  if (!/(?:^|\s)--no-alt-screen(?:\s|$)/.test(args) && !args.includes("tui.alternate_screen")) {
+    options.push("--no-alt-screen");
+  }
+  if (!args.includes("tui.status_line")) {
+    options.push("-c tui.status_line=['context-used','five-hour-limit','weekly-limit']");
+  }
+  return [...options, args].join(" ").trim();
 }
 
 const percentage = n => Number.isFinite(n) && n >= 0 && n <= 100;
