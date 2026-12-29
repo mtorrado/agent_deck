@@ -76,6 +76,10 @@ struct HookEvent {
     event: String,
     notification_type: Option<String>,
     message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply: Option<String>,
     /// Herramienta para la que se pide permiso (evento PermissionRequest).
     tool_name: Option<String>,
     /// Modelo en uso (p. ej. `claude-opus-5-5`): lo trae `SessionStart`, y en `Stop`
@@ -157,9 +161,17 @@ fn authorized(text: &str, expected_token: &str) -> Option<Value> {
 fn parse_event(msg: &Value) -> Option<HookEvent> {
     let payload = msg.get("payload")?;
     let field = |name: &str| payload.get(name).and_then(Value::as_str).map(str::to_string);
+    let event = field("hook_event_name")?;
     Some(HookEvent {
         id: msg.get("session")?.as_str()?.to_string(),
-        event: field("hook_event_name")?,
+        prompt: if event == "UserPromptSubmit" { field("prompt") } else { None },
+        reply: if event == "Stop" {
+            payload.get("last_assistant_message").and_then(Value::as_str)
+                .map(|s| s.chars().take(500).collect())
+        } else {
+            None
+        },
+        event,
         notification_type: field("notification_type"),
         message: field("message"),
         tool_name: field("tool_name"),
@@ -283,6 +295,26 @@ mod tests {
         assert_eq!(event.notification_type.as_deref(), Some("permission_prompt"));
         assert!(authorized(&text, "otro").is_none());
         assert!(authorized("no es json", "abc").is_none());
+    }
+
+    #[test]
+    fn history_fields_are_scoped_to_their_events() {
+        let event = |kind: &str| parse_event(&json!({
+            "session": "session-a",
+            "payload": {
+                "hook_event_name": kind,
+                "prompt": "Pregunta",
+                "last_assistant_message": "ú".repeat(600)
+            }
+        })).unwrap();
+        let submit = event("UserPromptSubmit");
+        assert_eq!(submit.prompt.as_deref(), Some("Pregunta"));
+        assert!(submit.reply.is_none());
+        let stop = event("Stop");
+        assert_eq!(stop.reply.unwrap().chars().count(), 500);
+        assert!(stop.prompt.is_none());
+        let notification = event("Notification");
+        assert!(notification.prompt.is_none() && notification.reply.is_none());
     }
 
     #[test]

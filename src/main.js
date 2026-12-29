@@ -4,6 +4,7 @@ import { cliNames, createUpdater, verification } from "./updates.js";
 import { effective, paint, persist, readAppearance } from "./appearance.js";
 import { editAppearance } from "./appearance-editor.js";
 import { createFinder, createPalette, trackTitle } from "./productivity.js";
+import { clearPromptHistory, createPromptHistory } from "./prompt-history.js";
 import { fromColumns, mapPanels, measurePanels, panelTarget, splitPanel } from "./splits.js";
 import { branchLabel, describeWorkspace, rememberWorktree, savedWorktrees } from "./worktrees.js";
 import { Terminal } from "@xterm/xterm";
@@ -758,6 +759,7 @@ function layoutPanes() {
     if (!s.pane) continue;
     const i = view.indexOf(s.id);
     s.pane.classList.toggle("active", i >= 0);
+    if (i < 0) s.history?.hide();
     s.pane.classList.toggle("focused", s.id === activeId);
     if (i < 0) continue;
     s.pane.style.top = "";
@@ -1600,6 +1602,7 @@ function startSession(s, resume) {
   } catch { /* sin WebGL: renderer DOM */ }
   s.term = term;
   s.fit = fit;
+  if (!s.ephemeral) s.history = createPromptHistory(s, host, palette);
   // El pane oculto igual tiene tamaño (visibility), así que se puede medir ya.
   try { fit.fit(); } catch { /* se ajusta al activarse */ }
 
@@ -1609,6 +1612,9 @@ function startSession(s, resume) {
   };
   // Lo que tecleás pasa por acá: en Claude se sigue para saber si el prompt está vacío.
   const input = (data) => {
+    if (isRunning(s) && data === "\r" && !s.pendingPermission && !["permission", "input"].includes(s.wait)) {
+      s.history?.submit();
+    }
     if (isRunning(s) && trackTitle(s, data)) {
       renderTab(s);
       saveState();
@@ -1666,7 +1672,7 @@ function startSession(s, resume) {
     run.onclick = () => {
       run.remove();
       s.paused = false;
-      if (s.agent === "claude") s.resumeId = crypto.randomUUID();
+      if (s.agent === "claude") newConversation(s);
       launch(s, false);
       renderTab(s);
       updateEmpty();
@@ -1679,11 +1685,17 @@ function startSession(s, resume) {
   }
 }
 
+function newConversation(s) {
+  s.history?.reset();
+  s.resumeId = crypto.randomUUID();
+  s.hooked = false;
+}
+
 /** Vuelve a lanzar una sesión finalizada en la misma pestaña, con conversación nueva. */
 function restartSession(id) {
   const s = sessions.get(id);
   if (!s || s.status !== "exited") return;
-  s.resumeId = crypto.randomUUID();
+  newConversation(s);
   s.term.reset();
   launch(s, false);
   saveState();
@@ -2025,6 +2037,8 @@ async function closeSession(id, { confirm = true } = {}) {
   const g = groupOf(s);
   g.ids.splice(g.ids.indexOf(id), 1);
   sessions.delete(id);
+  if (s.history) s.history.reset();
+  else clearPromptHistory(s);
   if (id === activeId) closeFind();
   s.term?.dispose();
   s.pane?.remove();
@@ -2237,6 +2251,7 @@ listen("session-state", ({ payload }) => {
   renderTab(s);
   // El agente se detuvo: es el momento en que más probablemente cambió la carpeta.
   if (payload.state !== "working") {
+    if (!s.hooked) s.history?.finish();
     if (s.cwd === filesRoot) refreshFiles();
     refreshBranch(s);
   }
@@ -2245,7 +2260,8 @@ listen("session-state", ({ payload }) => {
 // Hooks de Claude Code: señal exacta de qué está pasando en la sesión.
 const hookLog = [];
 listen("agent-hook", ({ payload }) => {
-  hookLog.push({ ...payload, at: Date.now() });
+  const { prompt, reply, ...event } = payload;
+  hookLog.push({ ...event, at: Date.now() });
   if (hookLog.length > 200) hookLog.shift();
   const s = sessions.get(payload.id);
   if (!s || !isRunning(s)) return;
@@ -2253,6 +2269,7 @@ listen("agent-hook", ({ payload }) => {
   if (payload.model) setModel(s, payload.model);
   switch (payload.event) {
     case "UserPromptSubmit":
+      s.history?.confirmed(prompt);
       s.prompt = emptyPrompt();
       s.status = "working";
       s.attention = false;
@@ -2266,6 +2283,7 @@ listen("agent-hook", ({ payload }) => {
       s.pendingPermission = { at: Date.now(), detail: payload.toolName ? `usar ${payload.toolName}` : "" };
       break;
     case "Stop":
+      s.history?.finish(reply);
       raiseAttention(s, "done");
       break;
     case "StopFailure":
@@ -2315,7 +2333,7 @@ listen("session-exit", async ({ payload }) => {
   if (!s?.term) return;
   // Retomar falló enseguida (p. ej. no había conversación previa): arrancar de cero.
   if (s.resumed && ["claude", "antigravity"].includes(s.agent) && payload.code && Date.now() - s.startedAt < 10000) {
-    if (s.agent === "claude") s.resumeId = crypto.randomUUID();
+    if (s.agent === "claude") newConversation(s);
     s.term.writeln("\r\n\x1b[90m[no había una conversación para retomar; iniciando una nueva]\x1b[0m\r\n");
     launch(s, false);
     saveState();
@@ -2323,6 +2341,7 @@ listen("session-exit", async ({ payload }) => {
   }
   s.status = "exited";
   s.usage = null;
+  if (!s.hooked) s.history?.finish();
   s.code = payload.code;
   saveState();
   s.attention = false;
@@ -2365,6 +2384,12 @@ document.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
   const key = e.key.toLowerCase();
   const mod = e.ctrlKey || (IS_MAC && e.metaKey);
+  if (mod && e.shiftKey && !e.altKey && key === "h" && sessions.get(activeId)?.history) {
+    e.preventDefault();
+    e.stopPropagation();
+    sessions.get(activeId).history.open();
+    return;
+  }
   if (key === "escape" && !$("#find").hidden) {
     e.preventDefault();
     e.stopPropagation();
@@ -3058,6 +3083,7 @@ function openCommands() {
       if (!current.ephemeral) items.push({ label: t("Duplicar sesión"), action: () => duplicate(current) });
       if (!mini) items.push({ label: t("Renombrar sesión"), detail: "F2", action: () => startRename(current.id) });
       if (!current.paused) items.push({ label: t("Buscar en terminal"), detail: "Ctrl+F", action: () => openFind(current) });
+      if (current.history) items.push({ label: t("Historial de prompts"), detail: "Ctrl+Shift+H", action: current.history.open });
       items.push(
         { label: t("Alternar modo mini"), detail: "Ctrl+Shift+M", action: () => toggleMini() },
       );
@@ -3114,6 +3140,7 @@ document.addEventListener("languagechange", () => {
   for (const session of sessions.values()) {
     renderTab(session);
     if (!session.pane) continue;
+    session.history?.translate();
     renderModel(session);
     for (const button of session.pane.querySelectorAll(".pane-head-folder, .pane-folder")) {
       const folder = button.dataset.action === "open-folder";
