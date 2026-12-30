@@ -1,6 +1,5 @@
-// Cubo: la cuarta mascota. Un cubo de 3×3 con cara que se resuelve y se vuelve a
-// mezclar mientras las sesiones trabajan, y ronca cuando no hay ninguna. Cumple el mismo contrato que las otras (ver
-// templario.js), sin clips: los giros y los gestos pasan en `userData.tick`.
+// El cubo de 3×3 se resuelve y se vuelve a mezclar mientras las sesiones trabajan.
+// Los giros y los gestos se animan en `userData.tick`.
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
 export function crearCubo(T) {

@@ -1,7 +1,5 @@
-// Patito de goma: la tercera mascota. El cuerpo es una sola superficie (una función de
-// distancia pasada por "marching cubes"), así que no tiene partes que mover: se anima
-// entero, flotando, saltando o sacudiéndose, y con los ojos. Cumple el mismo contrato
-// que las otras (ver templario.js), sin clips: todo pasa en `userData.tick`.
+// El cuerpo del patito de goma es una sola superficie generada con marching cubes.
+// `userData.tick` anima los ojos y hace flotar, saltar o sacudirse al patito entero.
 import { MarchingCubes } from "three/addons/objects/MarchingCubes.js";
 
 export function crearPatito(T) {

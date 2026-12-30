@@ -2,7 +2,6 @@
 // (el menú) como la de la mascota, y así la principal no carga los modelos.
 export const PET_KINDS = [
   { id: "programador", label: "Developer" },
-  { id: "templario", label: "Knight" },
   { id: "patito", label: "Rubber Duck" },
   { id: "cubo", label: "Rubik Cube" },
 ];

@@ -8,7 +8,6 @@ import { availableMonitors, getCurrentWindow, primaryMonitor } from "@tauri-apps
 import { PhysicalPosition } from "@tauri-apps/api/dpi";
 import { createStage } from "./stage.js";
 import { petKind } from "./kinds.js";
-import { crearTemplario } from "./templario.js";
 import { crearProgramador } from "./programador.js";
 import { crearPatito } from "./patito.js";
 import { crearCubo } from "./cubo.js";
@@ -33,7 +32,6 @@ const appWindow = IN_APP ? getCurrentWindow() : null;
  * trae las suyas). Medidas a tamaño grande.
  */
 const PETS = {
-  templario: { create: crearTemplario, body: { x: 14, y: 124, width: 186, height: 232 }, zzz: { left: 112, top: 172 } },
   programador: { create: crearProgramador, body: { x: 10, y: 160, width: 284, height: 196 }, zzz: { left: 232, top: 150 } },
   cubo: { create: crearCubo, body: { x: 30, y: 195, width: 160, height: 161 }, zzz: null },
   patito: { create: crearPatito, body: { x: 40, y: 205, width: 160, height: 151 }, zzz: { left: 80, top: 190 } },

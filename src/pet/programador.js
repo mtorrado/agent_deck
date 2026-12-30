@@ -1,7 +1,5 @@
-// Programador: la segunda mascota. Un desarrollador en su escritorio, con una PC de
-// las de antes y un monitor donde se va escribiendo el código. Cumple el mismo contrato
-// que el templario (ver templario.js), pero sin clips: se anima cuadro a cuadro en
-// `userData.tick`, que recibe el ánimo y lleva cada gesto suavemente a su lugar.
+// Un desarrollador en su escritorio con una PC de las de antes y un monitor
+// donde se va escribiendo el código. `userData.tick` anima los gestos según el ánimo.
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
 export function crearProgramador(T) {
